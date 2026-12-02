@@ -15,10 +15,11 @@ from gatework.evidence import (
     EvidenceItem,
     MissingItem,
     UnknownRubricError,
+    UnknownSourceError,
     Verdict,
 )
 
-__all__ = ["InMemoryEngine", "Requirement", "UnknownRubricError"]
+__all__ = ["InMemoryEngine", "Requirement", "UnknownRubricError", "UnknownSourceError"]
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,14 @@ class InMemoryEngine:
                 )
                 continue
 
+            if req.source not in self._sources:
+                missing.append(
+                    MissingItem(
+                        req.source, f"source unavailable: source '{req.source}' not registered"
+                    )
+                )
+                continue
+
             matches = self._match(req.source, key)
             if not matches:
                 missing.append(MissingItem(req.source, f"no record for {_fmt(key)}"))
@@ -114,7 +123,7 @@ class InMemoryEngine:
     def _match(self, source: str, key: dict[str, Any]) -> list[dict[str, Any]]:
         src = self._sources.get(source)
         if src is None:
-            return []
+            raise UnknownSourceError(f"source '{source}' not registered")
         return [r for r in src.records if all(r.get(k) == v for k, v in key.items())]
 
 

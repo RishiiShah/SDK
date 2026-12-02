@@ -3,7 +3,7 @@
 import pytest
 
 from gatework.engines.memory import InMemoryEngine, Requirement, UnknownRubricError
-from gatework.evidence import RecordingEngine
+from gatework.evidence import RecordingEngine, UnknownSourceError
 
 
 def make_engine(*, certified: bool = True) -> InMemoryEngine:
@@ -29,8 +29,22 @@ def test_get_and_exists_match_on_all_key_fields() -> None:
     assert engine.exists("postgres.orders", id="nope") is False
 
 
-def test_unknown_source_is_not_found_not_an_error() -> None:
-    assert make_engine().exists("postgres.nothing", id="1") is False
+def test_unknown_source_is_an_error_not_silently_absent() -> None:
+    """A typo in a source name must not look like 'record not found'."""
+    with pytest.raises(UnknownSourceError, match="postgres.nothing"):
+        make_engine().exists("postgres.nothing", id="1")
+    with pytest.raises(UnknownSourceError):
+        make_engine().get("postgres.nothing", id="1")
+
+
+def test_unregistered_source_in_a_rubric_is_reported_as_unavailable() -> None:
+    engine = InMemoryEngine()
+    engine.add_rubric("r@v1", requires=[Requirement("postgres.orders", {"id": "1"})])
+    verdict = engine.check_sufficiency("r@v1", {})
+    assert verdict.status == "insufficient"
+    assert (
+        verdict.missing[0].reason == "source unavailable: source 'postgres.orders' not registered"
+    )
 
 
 def test_sufficient_when_all_required_evidence_present() -> None:

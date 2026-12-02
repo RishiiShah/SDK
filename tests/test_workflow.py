@@ -191,7 +191,10 @@ def test_same_inputs_give_the_same_trace_apart_from_timing() -> None:
         res = build(make_engine()).run(
             agent=ScriptedAgent(GOOD), task="t", context=CTX_US, run_id="r_fixed"
         )
-        return [{k: v for k, v in r.items() if k != "timing_ms"} for r in res.trace.records]
+        return [
+            {k: v for k, v in r.items() if k not in {"timing_ms", "sufficiency_ms"}}
+            for r in res.trace.records
+        ]
 
     assert run() == run()
 
@@ -287,3 +290,13 @@ def test_transition_loops_are_stopped() -> None:
 def test_negative_max_retries_is_rejected() -> None:
     with pytest.raises(ValueError, match="max_retries"):
         Workflow("w").step("a", max_retries=-1)
+
+
+def test_sufficiency_call_latency_is_recorded_in_the_trace() -> None:
+    ticks = iter(float(i) / 1000 for i in range(100))
+    wf = Workflow("w", engine=make_engine(), clock=lambda: next(ticks))
+    wf.step("lookup", sufficiency="refund-rubric@v3")
+    result = wf.run(agent=ScriptedAgent(), task="t", context=CTX_US)
+    line = result.trace.records[0]
+    assert isinstance(line["sufficiency_ms"], float)
+    assert line["sufficiency_ms"] > 0

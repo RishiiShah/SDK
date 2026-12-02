@@ -68,6 +68,14 @@ class UnknownRubricError(EngineError):
     """The requested rubric does not exist. This is an error, not an insufficient verdict."""
 
 
+class UnknownSourceError(EngineError):
+    """The evidence source is not registered. A typo must not look like 'record not found'."""
+
+
+class UnsupportedApiVersionError(EngineError):
+    """Client and engine disagree on the contract version."""
+
+
 class EngineUnavailableError(EngineError):
     """The engine could not be reached. Callers fail closed (escalate), never pass."""
 
@@ -103,3 +111,18 @@ class RecordingEngine:
         found = self._inner.exists(source, **key)
         self.reads.append({"op": "exists", "source": source, "key": key, "found": found})
         return found
+
+
+def Engine(url: str, **options: Any) -> EngineClient:  # noqa: N802
+    """Connect to a running engine, e.g. ``Engine(url="grpc://localhost:7400")``.
+
+    Options are passed to :class:`gatework.engines.grpc.GrpcEngine` (``tenant``, ``timeout``).
+    """
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    if parsed.scheme != "grpc" or not parsed.hostname or parsed.port is None:
+        raise ValueError(f"engine url must look like grpc://host:port, got {url!r}")
+    from gatework.engines.grpc import GrpcEngine
+
+    return GrpcEngine(f"{parsed.hostname}:{parsed.port}", **options)

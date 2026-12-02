@@ -1,0 +1,151 @@
+"""gRPC engine client. Implements :class:`gatework.evidence.EngineClient`.
+
+Failure policy: the client never invents a pass. Unreachable engines raise
+``EngineUnavailableError`` (callers fail closed), unknown verdict status raises ``EngineError``,
+and evidence with unknown provenance is treated as ``inferred`` so it can never block.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import Any
+
+import grpc
+
+from gatework._proto.gatework.v1 import engine_pb2 as pb
+from gatework._proto.gatework.v1 import engine_pb2_grpc as pb_grpc
+from gatework.evidence import (
+    EngineError,
+    EngineUnavailableError,
+    EvidenceItem,
+    MissingItem,
+    Provenance,
+    UnknownRubricError,
+    UnknownSourceError,
+    UnsupportedApiVersionError,
+    Verdict,
+)
+
+API_VERSION = "1"
+
+_UNAVAILABLE = {grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED}
+
+
+class GrpcEngine:
+    def __init__(
+        self,
+        target: str,
+        *,
+        tenant: str = "default",
+        timeout: float = 5.0,
+        channel: grpc.Channel | None = None,
+    ) -> None:
+        self._target = target
+        self._tenant = tenant
+        self._timeout = timeout
+        self._api_version = API_VERSION
+        self._channel = channel or grpc.insecure_channel(target)
+        self._stub = pb_grpc.EngineStub(self._channel)  # type: ignore[no-untyped-call]  # generated
+
+    def close(self) -> None:
+        self._channel.close()
+
+    # --- EngineClient ---------------------------------------------------------------
+
+    def check_sufficiency(self, rubric_ref: str, context: dict[str, Any]) -> Verdict:
+        request = pb.CheckRequest(
+            api_version=self._api_version,
+            tenant=self._tenant,
+            rubric_ref=rubric_ref,
+            context_json=json.dumps(context),
+        )
+        reply = self._call(self._stub.CheckSufficiency, request, not_found=UnknownRubricError)
+        return _verdict_from_pb(reply)
+
+    def get(self, source: str, **key: Any) -> dict[str, Any] | None:
+        reply = self._call(
+            self._stub.GetEvidence,
+            self._evidence_request(source, key),
+            not_found=UnknownSourceError,
+        )
+        if not reply.found:
+            return None
+        value = json.loads(reply.evidence.value_json)
+        if not isinstance(value, dict):
+            raise EngineError(f"evidence for {source} is not an object")
+        return value
+
+    def exists(self, source: str, **key: Any) -> bool:
+        reply = self._call(
+            self._stub.Exists, self._evidence_request(source, key), not_found=UnknownSourceError
+        )
+        return bool(reply.exists)
+
+    # --- internals ------------------------------------------------------------------
+
+    def _evidence_request(self, source: str, key: dict[str, Any]) -> Any:
+        return pb.EvidenceRequest(
+            api_version=self._api_version,
+            tenant=self._tenant,
+            source=source,
+            key_json=json.dumps(key),
+        )
+
+    def _call(
+        self,
+        method: Callable[..., Any],
+        request: Any,
+        *,
+        not_found: type[EngineError] = EngineError,
+    ) -> Any:
+        try:
+            return method(request, timeout=self._timeout)
+        except grpc.RpcError as exc:
+            code = exc.code() if hasattr(exc, "code") else None
+            details = exc.details() if hasattr(exc, "details") else str(exc)
+            if code in _UNAVAILABLE:
+                raise EngineUnavailableError(
+                    f"engine at {self._target} unreachable: {details}"
+                ) from exc
+            if code == grpc.StatusCode.NOT_FOUND:
+                raise not_found(details) from exc
+            if code == grpc.StatusCode.FAILED_PRECONDITION:
+                raise UnsupportedApiVersionError(details) from exc
+            raise EngineError(
+                f"engine error ({code.name if code else 'unknown'}): {details}"
+            ) from exc
+
+
+def _provenance(value: int) -> Provenance:
+    # Unspecified or unknown provenance is never trusted enough to block.
+    return Provenance.EXTRACTED if value == pb.PROVENANCE_EXTRACTED else Provenance.INFERRED
+
+
+def _verdict_from_pb(reply: Any) -> Verdict:
+    if reply.status == pb.VERDICT_STATUS_SUFFICIENT:
+        status = "sufficient"
+    elif reply.status == pb.VERDICT_STATUS_INSUFFICIENT:
+        status = "insufficient"
+    else:
+        raise EngineError(f"engine returned an unspecified verdict status ({reply.status})")
+
+    return Verdict(
+        status=status,  # type: ignore[arg-type]
+        rubric_id=reply.rubric_id,
+        rubric_version=reply.rubric_version,
+        missing=tuple(MissingItem(m.source, m.reason) for m in reply.missing),
+        blocking=reply.blocking,
+        evidence=tuple(
+            EvidenceItem(
+                source=e.source,
+                key=json.loads(e.key_json) if e.key_json else {},
+                value=json.loads(e.value_json) if e.value_json else {},
+                provenance=_provenance(e.provenance),
+                freshness_secs=e.freshness_secs,
+                quality=e.quality,
+                normalizations=tuple(f"{n.path}: {n.description}" for n in e.normalizations),
+            )
+            for e in reply.evidence
+        ),
+    )

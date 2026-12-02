@@ -229,8 +229,10 @@ class Workflow:
         verdict: Verdict | None = None
         if step.sufficiency is not None:
             assert recorder is not None  # checked in run()
+            call_started = self._clock()
             try:
                 verdict = recorder.check_sufficiency(step.sufficiency, ctx)
+                record["sufficiency_ms"] = round((self._clock() - call_started) * 1000, 3)
             except EngineUnavailableError as exc:
                 record["sufficiency"] = "unavailable"
                 record["next"] = "escalate"

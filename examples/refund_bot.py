@@ -14,6 +14,9 @@ from pydantic import BaseModel
 
 from gatework import AgentRequest, Block, Escalate, RunResult, Workflow, rule
 from gatework.engines.memory import InMemoryEngine, Requirement
+from gatework.evidence import EngineClient
+
+RUBRIC_REF = "refund-rubric@v3"
 
 
 class RefundAnswer(BaseModel):
@@ -58,11 +61,10 @@ def make_engine() -> InMemoryEngine:
     return engine
 
 
-def make_workflow(engine: InMemoryEngine) -> Workflow:
+def make_workflow(engine: EngineClient, rubric_ref: str = RUBRIC_REF) -> Workflow:
     wf = Workflow("refund-bot", engine=engine)
-    wf.step(
-        "lookup", sufficiency="refund-rubric@v3"
-    )  # engine checks evidence before the model acts
+    # The engine checks evidence before the model acts.
+    wf.step("lookup", sufficiency=rubric_ref)
     wf.step("answer", output=RefundAnswer, rules=[order_exists, within_policy], max_retries=1)
     return wf
 
@@ -73,8 +75,14 @@ def run_case(
     *,
     first_answer_order_id: str = "8812",
     amount: float = 50.0,
+    engine: EngineClient | None = None,
+    rubric_ref: str = RUBRIC_REF,
 ) -> RunResult:
-    """Run the bot with a scripted 'model' that first answers with ``first_answer_order_id``."""
+    """Run the bot with a scripted 'model' that first answers with ``first_answer_order_id``.
+
+    Defaults to the in-memory engine; pass ``engine`` (e.g. ``Engine(url="grpc://...")``) and
+    its ``rubric_ref`` to run the identical workflow against a real engine.
+    """
     answers = iter(
         [
             {"order_id": first_answer_order_id, "refund_amount": amount, "policy_id": "p-us"},
@@ -85,7 +93,7 @@ def run_case(
     def my_agent(request: AgentRequest) -> Any:
         return next(answers)
 
-    result = make_workflow(make_engine()).run(
+    result = make_workflow(engine or make_engine(), rubric_ref).run(
         agent=my_agent,
         task="Customer asks for refund on order 8812",
         context={"order_id": "8812", "region": region},
