@@ -31,6 +31,7 @@ message Evidence {
   uint64 freshness_secs = 5;
   double quality = 6;   // 0.0 - 1.0
   repeated Normalization normalizations = 7;
+  string key_json = 8;  // lookup key as a JSON object, e.g. {"id":"8812"} (machine-readable `key`)
 }
 
 message MissingItem {

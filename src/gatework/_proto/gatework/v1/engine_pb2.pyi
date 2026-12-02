@@ -36,7 +36,7 @@ class Normalization(_message.Message):
     def __init__(self, source: _Optional[str] = ..., path: _Optional[str] = ..., description: _Optional[str] = ...) -> None: ...
 
 class Evidence(_message.Message):
-    __slots__ = ("source", "key", "value_json", "provenance", "freshness_secs", "quality", "normalizations")
+    __slots__ = ("source", "key", "value_json", "provenance", "freshness_secs", "quality", "normalizations", "key_json")
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     KEY_FIELD_NUMBER: _ClassVar[int]
     VALUE_JSON_FIELD_NUMBER: _ClassVar[int]
@@ -44,6 +44,7 @@ class Evidence(_message.Message):
     FRESHNESS_SECS_FIELD_NUMBER: _ClassVar[int]
     QUALITY_FIELD_NUMBER: _ClassVar[int]
     NORMALIZATIONS_FIELD_NUMBER: _ClassVar[int]
+    KEY_JSON_FIELD_NUMBER: _ClassVar[int]
     source: str
     key: str
     value_json: str
@@ -51,7 +52,8 @@ class Evidence(_message.Message):
     freshness_secs: int
     quality: float
     normalizations: _containers.RepeatedCompositeFieldContainer[Normalization]
-    def __init__(self, source: _Optional[str] = ..., key: _Optional[str] = ..., value_json: _Optional[str] = ..., provenance: _Optional[_Union[Provenance, str]] = ..., freshness_secs: _Optional[int] = ..., quality: _Optional[float] = ..., normalizations: _Optional[_Iterable[_Union[Normalization, _Mapping]]] = ...) -> None: ...
+    key_json: str
+    def __init__(self, source: _Optional[str] = ..., key: _Optional[str] = ..., value_json: _Optional[str] = ..., provenance: _Optional[_Union[Provenance, str]] = ..., freshness_secs: _Optional[int] = ..., quality: _Optional[float] = ..., normalizations: _Optional[_Iterable[_Union[Normalization, _Mapping]]] = ..., key_json: _Optional[str] = ...) -> None: ...
 
 class MissingItem(_message.Message):
     __slots__ = ("source", "reason")
