@@ -1,0 +1,122 @@
+from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
+from google.protobuf import descriptor as _descriptor
+from google.protobuf import message as _message
+from collections.abc import Iterable as _Iterable, Mapping as _Mapping
+from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
+
+DESCRIPTOR: _descriptor.FileDescriptor
+
+class Provenance(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    PROVENANCE_UNSPECIFIED: _ClassVar[Provenance]
+    PROVENANCE_EXTRACTED: _ClassVar[Provenance]
+    PROVENANCE_INFERRED: _ClassVar[Provenance]
+
+class VerdictStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    VERDICT_STATUS_UNSPECIFIED: _ClassVar[VerdictStatus]
+    VERDICT_STATUS_SUFFICIENT: _ClassVar[VerdictStatus]
+    VERDICT_STATUS_INSUFFICIENT: _ClassVar[VerdictStatus]
+PROVENANCE_UNSPECIFIED: Provenance
+PROVENANCE_EXTRACTED: Provenance
+PROVENANCE_INFERRED: Provenance
+VERDICT_STATUS_UNSPECIFIED: VerdictStatus
+VERDICT_STATUS_SUFFICIENT: VerdictStatus
+VERDICT_STATUS_INSUFFICIENT: VerdictStatus
+
+class Normalization(_message.Message):
+    __slots__ = ("source", "path", "description")
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    source: str
+    path: str
+    description: str
+    def __init__(self, source: _Optional[str] = ..., path: _Optional[str] = ..., description: _Optional[str] = ...) -> None: ...
+
+class Evidence(_message.Message):
+    __slots__ = ("source", "key", "value_json", "provenance", "freshness_secs", "quality", "normalizations")
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    VALUE_JSON_FIELD_NUMBER: _ClassVar[int]
+    PROVENANCE_FIELD_NUMBER: _ClassVar[int]
+    FRESHNESS_SECS_FIELD_NUMBER: _ClassVar[int]
+    QUALITY_FIELD_NUMBER: _ClassVar[int]
+    NORMALIZATIONS_FIELD_NUMBER: _ClassVar[int]
+    source: str
+    key: str
+    value_json: str
+    provenance: Provenance
+    freshness_secs: int
+    quality: float
+    normalizations: _containers.RepeatedCompositeFieldContainer[Normalization]
+    def __init__(self, source: _Optional[str] = ..., key: _Optional[str] = ..., value_json: _Optional[str] = ..., provenance: _Optional[_Union[Provenance, str]] = ..., freshness_secs: _Optional[int] = ..., quality: _Optional[float] = ..., normalizations: _Optional[_Iterable[_Union[Normalization, _Mapping]]] = ...) -> None: ...
+
+class MissingItem(_message.Message):
+    __slots__ = ("source", "reason")
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    source: str
+    reason: str
+    def __init__(self, source: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class Verdict(_message.Message):
+    __slots__ = ("api_version", "status", "missing", "rubric_id", "rubric_version", "blocking", "evidence")
+    API_VERSION_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    MISSING_FIELD_NUMBER: _ClassVar[int]
+    RUBRIC_ID_FIELD_NUMBER: _ClassVar[int]
+    RUBRIC_VERSION_FIELD_NUMBER: _ClassVar[int]
+    BLOCKING_FIELD_NUMBER: _ClassVar[int]
+    EVIDENCE_FIELD_NUMBER: _ClassVar[int]
+    api_version: str
+    status: VerdictStatus
+    missing: _containers.RepeatedCompositeFieldContainer[MissingItem]
+    rubric_id: str
+    rubric_version: str
+    blocking: bool
+    evidence: _containers.RepeatedCompositeFieldContainer[Evidence]
+    def __init__(self, api_version: _Optional[str] = ..., status: _Optional[_Union[VerdictStatus, str]] = ..., missing: _Optional[_Iterable[_Union[MissingItem, _Mapping]]] = ..., rubric_id: _Optional[str] = ..., rubric_version: _Optional[str] = ..., blocking: _Optional[bool] = ..., evidence: _Optional[_Iterable[_Union[Evidence, _Mapping]]] = ...) -> None: ...
+
+class CheckRequest(_message.Message):
+    __slots__ = ("api_version", "tenant", "rubric_ref", "context_json")
+    API_VERSION_FIELD_NUMBER: _ClassVar[int]
+    TENANT_FIELD_NUMBER: _ClassVar[int]
+    RUBRIC_REF_FIELD_NUMBER: _ClassVar[int]
+    CONTEXT_JSON_FIELD_NUMBER: _ClassVar[int]
+    api_version: str
+    tenant: str
+    rubric_ref: str
+    context_json: str
+    def __init__(self, api_version: _Optional[str] = ..., tenant: _Optional[str] = ..., rubric_ref: _Optional[str] = ..., context_json: _Optional[str] = ...) -> None: ...
+
+class EvidenceRequest(_message.Message):
+    __slots__ = ("api_version", "tenant", "source", "key_json")
+    API_VERSION_FIELD_NUMBER: _ClassVar[int]
+    TENANT_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    KEY_JSON_FIELD_NUMBER: _ClassVar[int]
+    api_version: str
+    tenant: str
+    source: str
+    key_json: str
+    def __init__(self, api_version: _Optional[str] = ..., tenant: _Optional[str] = ..., source: _Optional[str] = ..., key_json: _Optional[str] = ...) -> None: ...
+
+class EvidenceReply(_message.Message):
+    __slots__ = ("api_version", "found", "evidence")
+    API_VERSION_FIELD_NUMBER: _ClassVar[int]
+    FOUND_FIELD_NUMBER: _ClassVar[int]
+    EVIDENCE_FIELD_NUMBER: _ClassVar[int]
+    api_version: str
+    found: bool
+    evidence: Evidence
+    def __init__(self, api_version: _Optional[str] = ..., found: _Optional[bool] = ..., evidence: _Optional[_Union[Evidence, _Mapping]] = ...) -> None: ...
+
+class ExistsReply(_message.Message):
+    __slots__ = ("api_version", "exists")
+    API_VERSION_FIELD_NUMBER: _ClassVar[int]
+    EXISTS_FIELD_NUMBER: _ClassVar[int]
+    api_version: str
+    exists: bool
+    def __init__(self, api_version: _Optional[str] = ..., exists: _Optional[bool] = ...) -> None: ...

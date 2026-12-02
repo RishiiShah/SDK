@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gatework"
+version = "0.1.0"
+description = "Open-source SDK that wires a context engine and deterministic gates into AI agents."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = [
+  "pydantic>=2.6",
+  "grpcio>=1.62",
+  "protobuf>=4.25",
+]
+
+[project.optional-dependencies]
+langgraph = ["langgraph>=0.2"]
+otel = ["opentelemetry-api>=1.24", "opentelemetry-sdk>=1.24"]
+dev = [
+  "pytest>=8",
+  "pytest-cov>=5",
+  "ruff>=0.5",
+  "mypy>=1.10",
+  "grpcio-tools>=1.62",
+  "types-protobuf",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gatework"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["integration: needs external services (Docker)"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+extend-exclude = ["src/gatework/_proto"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.10"
+plugins = ["pydantic.mypy"]
+exclude = ["src/gatework/_proto"]
+
+[[tool.mypy.overrides]]
+module = ["gatework._proto.*", "grpc.*"]
+ignore_errors = true
+ignore_missing_imports = true

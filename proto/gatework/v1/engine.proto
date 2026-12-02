@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package gatework.v1;
+
+// Contract version. Bump on breaking change; engines reject unknown versions.
+// Current: "1".
+
+enum Provenance {
+  PROVENANCE_UNSPECIFIED = 0;
+  PROVENANCE_EXTRACTED = 1; // deterministic: read directly from a system of record
+  PROVENANCE_INFERRED = 2;  // LLM or fuzzy match: can never pass or block
+}
+
+enum VerdictStatus {
+  VERDICT_STATUS_UNSPECIFIED = 0;
+  VERDICT_STATUS_SUFFICIENT = 1;
+  VERDICT_STATUS_INSUFFICIENT = 2;
+}
+
+message Normalization {
+  string source = 1;
+  string path = 2;      // e.g. "orders.total" or "policy.limits.max"
+  string description = 3; // e.g. "cast text '12.5' to float"
+}
+
+message Evidence {
+  string source = 1;    // e.g. "postgres.orders"
+  string key = 2;       // e.g. "id=8812"
+  string value_json = 3;
+  Provenance provenance = 4;
+  uint64 freshness_secs = 5;
+  double quality = 6;   // 0.0 - 1.0
+  repeated Normalization normalizations = 7;
+}
+
+message MissingItem {
+  string source = 1;
+  string reason = 2;
+}
+
+message Verdict {
+  string api_version = 1;
+  VerdictStatus status = 2;
+  repeated MissingItem missing = 3;
+  string rubric_id = 4;
+  string rubric_version = 5;
+  bool blocking = 6; // true only for certified rubrics decided on extracted evidence
+  repeated Evidence evidence = 7;
+}
+
+message CheckRequest {
+  string api_version = 1;
+  string tenant = 2;
+  string rubric_ref = 3;     // "refund-rubric@v3" or "refund-rubric" for latest certified
+  string context_json = 4;   // identifiers for the step, e.g. {"order_id":"8812"}
+}
+
+message EvidenceRequest {
+  string api_version = 1;
+  string tenant = 2;
+  string source = 3;
+  string key_json = 4;       // e.g. {"id":"8812"}
+}
+
+message EvidenceReply {
+  string api_version = 1;
+  bool found = 2;
+  Evidence evidence = 3;
+}
+
+message ExistsReply {
+  string api_version = 1;
+  bool exists = 2;
+}
+
+service Engine {
+  rpc CheckSufficiency(CheckRequest) returns (Verdict);
+  rpc GetEvidence(EvidenceRequest) returns (EvidenceReply);
+  rpc Exists(EvidenceRequest) returns (ExistsReply);
+}
