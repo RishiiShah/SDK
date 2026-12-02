@@ -14,7 +14,6 @@ import tempfile
 from pathlib import Path
 
 import refund_bot
-
 from gatework.evidence import Engine
 
 
