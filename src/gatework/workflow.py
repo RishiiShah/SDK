@@ -205,6 +205,7 @@ class Workflow:
             "missing": [],
             "blocking": None,
             "advisory": False,
+            "would_block": False,
             "evidence": [],
             "attempts": [],
             "tool_calls": [],
@@ -246,11 +247,15 @@ class Workflow:
                 record["rubric"] = verdict.rubric_ref
 
             if verdict.status == "insufficient":
-                if verdict.blocking:
+                if verdict.blocking and self._warn_mode:
+                    # Warn mode: report what enforcement would have done, then carry on.
+                    record["would_block"] = True
+                elif verdict.blocking:
                     record["next"] = step.on_insufficient
                     reason = "insufficient context: " + "; ".join(str(m) for m in verdict.missing)
                     return finish(step.on_insufficient, reason)
-                record["advisory"] = True  # uncertified rubric: reported, never blocks
+                else:
+                    record["advisory"] = True  # uncertified rubric: reported, never blocks
 
         if step.output is None:
             return finish(None, None)

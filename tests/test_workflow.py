@@ -300,3 +300,30 @@ def test_sufficiency_call_latency_is_recorded_in_the_trace() -> None:
     line = result.trace.records[0]
     assert isinstance(line["sufficiency_ms"], float)
     assert line["sufficiency_ms"] > 0
+
+
+def test_warn_mode_records_a_blocking_insufficient_verdict_and_keeps_going() -> None:
+    agent = ScriptedAgent(GOOD)
+    result = build(make_engine(), warn_mode=True).run(agent=agent, task="t", context=CTX_EU)
+
+    assert result.status == "completed"
+    assert len(agent.requests) == 1  # the model ran despite the insufficient verdict
+    line = result.trace.records[0]
+    assert line["sufficiency"] == "insufficient"
+    assert line["blocking"] is True
+    assert line["would_block"] is True
+    assert line["advisory"] is False  # advisory means "uncertified"; this rubric is certified
+    assert line["next"] == "answer"
+
+
+def test_enforcing_mode_still_stops_and_does_not_flag_would_block() -> None:
+    result = build(make_engine()).run(agent=ScriptedAgent(GOOD), task="t", context=CTX_EU)
+    assert result.status == "escalated"
+    assert result.trace.records[0]["would_block"] is False
+
+
+def test_sufficient_verdicts_never_set_would_block() -> None:
+    result = build(make_engine(), warn_mode=True).run(
+        agent=ScriptedAgent(GOOD), task="t", context=CTX_US
+    )
+    assert result.trace.records[0]["would_block"] is False
