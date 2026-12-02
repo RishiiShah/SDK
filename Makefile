@@ -13,15 +13,15 @@ proto-check:
 	PYTHON=$(PY) scripts/gen_proto.sh --check
 
 fmt:
-	$(PY) -m ruff format src tests
-	$(PY) -m ruff check --fix src tests
+	$(PY) -m ruff format src tests examples
+	$(PY) -m ruff check --fix src tests examples
 
 lint:
-	$(PY) -m ruff format --check src tests
-	$(PY) -m ruff check src tests
+	$(PY) -m ruff format --check src tests examples
+	$(PY) -m ruff check src tests examples
 
 type:
-	$(PY) -m mypy src tests
+	$(PY) -m mypy src tests examples
 
 test:
 	$(PY) -m pytest

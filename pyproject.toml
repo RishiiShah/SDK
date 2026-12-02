@@ -37,7 +37,7 @@ markers = ["integration: needs external services (Docker)"]
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests"]
+src = ["src", "tests", "examples"]
 extend-exclude = ["src/gatework/_proto"]
 
 [tool.ruff.lint]
