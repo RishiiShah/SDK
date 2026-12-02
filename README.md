@@ -18,3 +18,7 @@ This repo never depends on them.
 - `docs/decisions/`: why we chose what we chose, with alternatives
 - `docs/attempts.md`: what failed, why, and how it was fixed
 - `docs/open-questions.md`: questions we defaulted on and should revisit
+
+## License
+
+Apache License 2.0. See `LICENSE`. The engine and rubric repos are separate and proprietary.
