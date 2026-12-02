@@ -77,3 +77,50 @@ def test_block_and_escalate_require_a_reason() -> None:
         Block("")
     with pytest.raises(ValueError, match="reason"):
         Escalate("  ")
+
+
+# --- rules that cannot run ------------------------------------------------------------------
+
+
+def test_a_rule_that_raises_fails_closed_with_the_rule_name_and_error() -> None:
+    @rule
+    def reads_a_missing_field(out: Answer) -> None:
+        raise KeyError("max_refund")
+
+    outcome = reads_a_missing_field.evaluate(Answer(amount=1), engine=None)
+    assert isinstance(outcome, Escalate)
+    assert "reads_a_missing_field" in outcome.reason
+    assert "KeyError" in outcome.reason and "max_refund" in outcome.reason
+
+
+def test_engine_outages_inside_a_rule_also_fail_closed() -> None:
+    from gatework.evidence import EngineUnavailableError
+
+    @rule
+    def reads_evidence(out: Answer) -> None:
+        raise EngineUnavailableError("connection refused")
+
+    outcome = reads_evidence.evaluate(Answer(amount=1), engine=None)
+    assert isinstance(outcome, Escalate)
+    assert "connection refused" in outcome.reason
+
+
+def test_configuration_errors_inside_a_rule_stay_loud() -> None:
+    """A typo in a source name is a bug to fix, not a case to hand to a human."""
+    from gatework.evidence import UnknownSourceError
+
+    @rule
+    def typo(out: Answer) -> None:
+        raise UnknownSourceError("source 'postgres.ordrs' not registered")
+
+    with pytest.raises(UnknownSourceError):
+        typo.evaluate(Answer(amount=1), engine=None)
+
+
+def test_a_wrong_return_type_is_still_a_programming_error_not_an_escalation() -> None:
+    @rule
+    def returns_garbage(out: Answer) -> bool:
+        return True
+
+    with pytest.raises(TypeError, match="returns_garbage"):
+        returns_garbage.evaluate(Answer(amount=1), engine=None)

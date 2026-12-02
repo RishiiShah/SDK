@@ -11,6 +11,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, overload
 
+from gatework.evidence import EngineError, EngineUnavailableError
+
 
 def _require_reason(reason: str) -> None:
     if not reason or not reason.strip():
@@ -63,7 +65,20 @@ class Rule:
         self._takes_ev = "ev" in inspect.signature(fn).parameters
 
     def evaluate(self, subject: Any, engine: Any) -> RuleOutcome:
-        outcome = self._fn(subject, ev=engine) if self._takes_ev else self._fn(subject)
+        """Run the rule. A rule that cannot run fails closed: it escalates instead of crashing.
+
+        Evidence can be missing or malformed (a NULL, an unexpected layout), and in warn mode the
+        sufficiency check no longer guarantees otherwise. Configuration errors (unknown source or
+        rubric, version mismatch) are bugs to fix and stay loud.
+        """
+        try:
+            outcome = self._fn(subject, ev=engine) if self._takes_ev else self._fn(subject)
+        except EngineUnavailableError as exc:
+            return Escalate(f"rule {self.name!r} could not read evidence: {exc}")
+        except EngineError:
+            raise
+        except Exception as exc:
+            return Escalate(f"rule {self.name!r} could not run: {type(exc).__name__}: {exc}")
         if outcome is None or isinstance(outcome, (Block, Escalate)):
             return outcome
         raise TypeError(

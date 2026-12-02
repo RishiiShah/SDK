@@ -112,3 +112,35 @@ def test_same_input_gives_identical_decisions() -> None:
     first = gate().evaluate(Refund, BIG, [small_refund, needs_human], attempt=0, max_retries=1)
     second = gate().evaluate(Refund, BIG, [small_refund, needs_human], attempt=0, max_retries=1)
     assert first == second
+
+
+@rule
+def explodes(out: Refund) -> None:
+    raise ZeroDivisionError("boom")
+
+
+def test_a_crashing_rule_escalates_without_retrying_because_the_agent_cannot_fix_it() -> None:
+    decision = gate().evaluate(Refund, GOOD, [explodes], attempt=0, max_retries=5)
+    assert decision.action == "escalate"
+    assert decision.reason is not None and "explodes" in decision.reason
+    assert decision.rule_results[0].outcome == "escalate"
+
+
+def test_warn_mode_records_a_crashing_rule_and_lets_the_run_continue() -> None:
+    decision = gate(warn_mode=True).evaluate(Refund, GOOD, [explodes], attempt=0, max_retries=1)
+    assert decision.action == "allow"
+    assert decision.would_block is True
+    assert decision.rule_results[0].outcome == "escalate"
+
+
+def test_a_crashing_pre_call_rule_refuses_the_tool_call() -> None:
+    from gatework.rules import ToolCall
+
+    @rule
+    def broken_guard(call: ToolCall) -> None:
+        raise RuntimeError("cannot read policy")
+
+    decision = gate().check_tool_call(ToolCall("refund", {}), [broken_guard])
+    assert decision.allowed is False
+    assert decision.action == "escalate"
+    assert decision.reason is not None and "cannot read policy" in decision.reason
