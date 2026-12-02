@@ -1,7 +1,8 @@
 """Gatework: wire a context engine and deterministic gates into AI agents."""
 
+from gatework.queue import EscalationItem, EscalationQueue
 from gatework.rules import Block, Escalate, Rule, ToolCall, rule
-from gatework.trace import Trace
+from gatework.trace import Trace, TraceExporter
 from gatework.workflow import AgentRequest, RunResult, TransitionError, Workflow
 
 __version__ = "0.1.0"
@@ -10,10 +11,13 @@ __all__ = [
     "AgentRequest",
     "Block",
     "Escalate",
+    "EscalationItem",
+    "EscalationQueue",
     "Rule",
     "RunResult",
     "ToolCall",
     "Trace",
+    "TraceExporter",
     "TransitionError",
     "Workflow",
     "__version__",

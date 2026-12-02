@@ -21,6 +21,7 @@ from gatework.evidence import (
     Verdict,
 )
 from gatework.gate import Gate, GateDecision, ToolCallDecision
+from gatework.queue import EscalationItem, EscalationQueue
 from gatework.rules import Rule, ToolCall
 from gatework.trace import Trace, input_hash
 
@@ -72,6 +73,18 @@ class RunResult:
     trace: Trace = field(default_factory=Trace)
 
 
+def _escalation_evidence(record: dict[str, Any]) -> list[Any]:
+    """What a human needs to see: the missing items, or the evidence the escalating rule cited."""
+    if record["sufficiency"] == "insufficient" and record["missing"]:
+        return list(record["missing"])
+    evidence: list[Any] = []
+    if record["attempts"]:
+        for result in record["attempts"][-1]["rule_results"]:
+            if result["outcome"] != "pass":
+                evidence.extend(result["evidence"])
+    return evidence
+
+
 class Workflow:
     def __init__(
         self,
@@ -79,10 +92,12 @@ class Workflow:
         *,
         engine: EngineClient | None = None,
         warn_mode: bool = False,
+        escalation_queue: EscalationQueue | None = None,
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self.name = name
         self._engine = engine
+        self._queue = escalation_queue
         self._warn_mode = warn_mode
         self._clock = clock
         self._steps: dict[str, Step] = {}
@@ -163,6 +178,16 @@ class Workflow:
             if terminal is not None:
                 record["next"] = record.get("next") or terminal
                 result.trace.append(record)
+                if terminal == "escalate" and self._queue is not None:
+                    self._queue.append(
+                        EscalationItem(
+                            run=result.run_id,
+                            workflow=self.name,
+                            step=step.name,
+                            reason=result.reason or "escalated",
+                            evidence=_escalation_evidence(record),
+                        )
+                    )
                 return result
             current = self._resolve_next(step, value)
             record["next"] = current or "end"
@@ -313,7 +338,12 @@ class Workflow:
                     "reason": decision.reason,
                     "would_block": decision.would_block,
                     "rule_results": [
-                        {"rule": r.rule, "outcome": r.outcome, "reason": r.reason}
+                        {
+                            "rule": r.rule,
+                            "outcome": r.outcome,
+                            "reason": r.reason,
+                            "evidence": list(r.evidence),
+                        }
                         for r in decision.rule_results
                     ],
                     "evidence_reads": list(recorder.reads) if recorder is not None else [],

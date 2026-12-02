@@ -13,3 +13,8 @@ Root-level product questions live in `../docs/open-questions.md` (Project Alpha 
 | G6 | In warn mode, should Escalate results also be waived? | Yes: both Block and Escalate are recorded as `would_block` and allowed. Contract failures are never waived. | 2026-12-02 | defaulted |
 | G7 | `GrpcEngine` uses an insecure channel and a 5 s default timeout. Secure channel options? | Insecure for local use; `channel=` parameter lets callers supply a secure channel. Revisit with engine auth (E6). | 2026-12-02 | open |
 | G8 | Should the SDK retry transient `UNAVAILABLE` errors itself? | No: fail closed and escalate. A retry policy belongs in a later phase. | 2026-12-02 | defaulted |
+| G9 | `Workflow.run` is synchronous; async agents are rejected by `agent_from_function`. Do customers need an async workflow? | Not for the MVP; wrap with `asyncio.run`. | 2026-12-02 | open |
+| G10 | The escalation queue has no acknowledgement or resolution state. | Reviewers use their own system; items are append-only. Revisit with the first customer's workflow. | 2026-12-02 | open |
+| G11 | `guard_tool` raises `ToolCallRefused`. Agent frameworks differ in how they surface tool errors to the model (some swallow exceptions). | Raise by default; an escalate refusal also escalates the step, so a swallowed exception still ends in a human queue. | 2026-12-02 | defaulted |
+| G12 | A telemetry exporter failure only warns. Should strict deployments be able to fail the run? | No for MVP; the JSONL record is the audit trail. | 2026-12-02 | defaulted |
+| G13 | OpenAI Agents SDK and MCP adapters (PRD R10 lists them) are deferred; requirement met with plain functions plus LangGraph. | Deferred per the agreed scope. | 2026-12-02 | defaulted |
