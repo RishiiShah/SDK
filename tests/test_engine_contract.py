@@ -19,8 +19,8 @@ from gatework.evidence import (
 from tests import fake_engine_server
 
 
-def make_inner() -> InMemoryEngine:
-    engine = InMemoryEngine()
+def populate(engine: Any) -> Any:
+    """Load the same data into any engine that has the add_source/add_rubric helpers."""
     engine.add_source("postgres.orders", [{"id": "8812", "days_since_delivery": 3}])
     engine.add_source("mongo.policies", [{"region": "US", "max_refund": 100}])
     engine.add_rubric(
@@ -38,8 +38,19 @@ def make_inner() -> InMemoryEngine:
     return engine
 
 
-@pytest.fixture(params=["memory", "grpc"])
+def make_inner() -> InMemoryEngine:
+    return populate(InMemoryEngine())  # type: ignore[no-any-return]
+
+
+@pytest.fixture(params=["memory", "grpc", "inprocess"])
 def engine(request: pytest.FixtureRequest) -> Iterator[EngineClient]:
+    if request.param == "inprocess":
+        # The compiled engine is a separate, licensed wheel; skip when it is not installed.
+        pytest.importorskip("gatework_engine")
+        from gatework.engines.inprocess import InProcessEngine
+
+        yield populate(InProcessEngine(clock=lambda: 1_000_000))
+        return
     inner = make_inner()
     if request.param == "memory":
         yield inner
