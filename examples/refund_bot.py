@@ -75,6 +75,7 @@ def run_case(
     *,
     first_answer_order_id: str = "8812",
     amount: float = 50.0,
+    policy_id: str = "p-us",
     engine: EngineClient | None = None,
     rubric_ref: str = RUBRIC_REF,
 ) -> RunResult:
@@ -85,8 +86,12 @@ def run_case(
     """
     answers = iter(
         [
-            {"order_id": first_answer_order_id, "refund_amount": amount, "policy_id": "p-us"},
-            {"order_id": "8812", "refund_amount": amount, "policy_id": "p-us"},
+            {
+                "order_id": first_answer_order_id,
+                "refund_amount": amount,
+                "policy_id": policy_id,
+            },
+            {"order_id": "8812", "refund_amount": amount, "policy_id": policy_id},
         ]
     )
 
