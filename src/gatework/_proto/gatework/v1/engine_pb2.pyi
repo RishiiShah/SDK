@@ -18,12 +18,23 @@ class VerdictStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     VERDICT_STATUS_UNSPECIFIED: _ClassVar[VerdictStatus]
     VERDICT_STATUS_SUFFICIENT: _ClassVar[VerdictStatus]
     VERDICT_STATUS_INSUFFICIENT: _ClassVar[VerdictStatus]
+
+class Decision(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    DECISION_UNSPECIFIED: _ClassVar[Decision]
+    DECISION_PASS: _ClassVar[Decision]
+    DECISION_BLOCK: _ClassVar[Decision]
+    DECISION_ESCALATE: _ClassVar[Decision]
 PROVENANCE_UNSPECIFIED: Provenance
 PROVENANCE_EXTRACTED: Provenance
 PROVENANCE_INFERRED: Provenance
 VERDICT_STATUS_UNSPECIFIED: VerdictStatus
 VERDICT_STATUS_SUFFICIENT: VerdictStatus
 VERDICT_STATUS_INSUFFICIENT: VerdictStatus
+DECISION_UNSPECIFIED: Decision
+DECISION_PASS: Decision
+DECISION_BLOCK: Decision
+DECISION_ESCALATE: Decision
 
 class Normalization(_message.Message):
     __slots__ = ("source", "path", "description")
@@ -122,3 +133,37 @@ class ExistsReply(_message.Message):
     api_version: str
     exists: bool
     def __init__(self, api_version: _Optional[str] = ..., exists: _Optional[bool] = ...) -> None: ...
+
+class EvaluateRequest(_message.Message):
+    __slots__ = ("api_version", "tenant", "rubric_ref", "context_json", "output_json")
+    API_VERSION_FIELD_NUMBER: _ClassVar[int]
+    TENANT_FIELD_NUMBER: _ClassVar[int]
+    RUBRIC_REF_FIELD_NUMBER: _ClassVar[int]
+    CONTEXT_JSON_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_JSON_FIELD_NUMBER: _ClassVar[int]
+    api_version: str
+    tenant: str
+    rubric_ref: str
+    context_json: str
+    output_json: str
+    def __init__(self, api_version: _Optional[str] = ..., tenant: _Optional[str] = ..., rubric_ref: _Optional[str] = ..., context_json: _Optional[str] = ..., output_json: _Optional[str] = ...) -> None: ...
+
+class OutputVerdict(_message.Message):
+    __slots__ = ("api_version", "decision", "reason", "check", "rubric_id", "rubric_version", "blocking", "missing")
+    API_VERSION_FIELD_NUMBER: _ClassVar[int]
+    DECISION_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    CHECK_FIELD_NUMBER: _ClassVar[int]
+    RUBRIC_ID_FIELD_NUMBER: _ClassVar[int]
+    RUBRIC_VERSION_FIELD_NUMBER: _ClassVar[int]
+    BLOCKING_FIELD_NUMBER: _ClassVar[int]
+    MISSING_FIELD_NUMBER: _ClassVar[int]
+    api_version: str
+    decision: Decision
+    reason: str
+    check: str
+    rubric_id: str
+    rubric_version: str
+    blocking: bool
+    missing: _containers.RepeatedCompositeFieldContainer[MissingItem]
+    def __init__(self, api_version: _Optional[str] = ..., decision: _Optional[_Union[Decision, str]] = ..., reason: _Optional[str] = ..., check: _Optional[str] = ..., rubric_id: _Optional[str] = ..., rubric_version: _Optional[str] = ..., blocking: _Optional[bool] = ..., missing: _Optional[_Iterable[_Union[MissingItem, _Mapping]]] = ...) -> None: ...

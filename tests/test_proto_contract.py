@@ -43,9 +43,18 @@ def test_unset_provenance_is_unspecified_not_extracted() -> None:
     assert pb.Evidence().provenance == pb.PROVENANCE_UNSPECIFIED
 
 
-def test_service_exposes_three_rpcs() -> None:
+def test_service_exposes_the_v1_rpcs() -> None:
     service = pb.DESCRIPTOR.services_by_name["Engine"]
-    assert {m.name for m in service.methods} == {"CheckSufficiency", "GetEvidence", "Exists"}
+    assert {m.name for m in service.methods} == {
+        "CheckSufficiency",
+        "GetEvidence",
+        "Exists",
+        "EvaluateOutput",
+    }
+
+
+def test_unset_decision_is_unspecified_never_pass() -> None:
+    assert pb.OutputVerdict().decision == pb.DECISION_UNSPECIFIED
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "verdict.bin"

@@ -74,8 +74,37 @@ message ExistsReply {
   bool exists = 2;
 }
 
+// Judge a model's output against the rubric's `outputs` checks and the same evidence the
+// sufficiency check uses. Additive in v1.
+message EvaluateRequest {
+  string api_version = 1;
+  string tenant = 2;
+  string rubric_ref = 3;
+  string context_json = 4;
+  string output_json = 5;   // the step output, a JSON object
+}
+
+enum Decision {
+  DECISION_UNSPECIFIED = 0;
+  DECISION_PASS = 1;
+  DECISION_BLOCK = 2;      // wrong: the caller may retry with `reason`
+  DECISION_ESCALATE = 3;   // a human must decide
+}
+
+message OutputVerdict {
+  string api_version = 1;
+  Decision decision = 2;
+  string reason = 3;          // first failing check's reason; empty on pass
+  string check = 4;           // the CEL expression that failed
+  string rubric_id = 5;
+  string rubric_version = 6;
+  bool blocking = 7;          // false for uncertified rubrics: advisory only
+  repeated MissingItem missing = 8;   // evidence that could not be fetched (decision is escalate)
+}
+
 service Engine {
   rpc CheckSufficiency(CheckRequest) returns (Verdict);
+  rpc EvaluateOutput(EvaluateRequest) returns (OutputVerdict);
   rpc GetEvidence(EvidenceRequest) returns (EvidenceReply);
   rpc Exists(EvidenceRequest) returns (ExistsReply);
 }

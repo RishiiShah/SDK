@@ -39,6 +39,11 @@ class EngineStub:
                 request_serializer=gatework_dot_v1_dot_engine__pb2.CheckRequest.SerializeToString,
                 response_deserializer=gatework_dot_v1_dot_engine__pb2.Verdict.FromString,
                 _registered_method=True)
+        self.EvaluateOutput = channel.unary_unary(
+                '/gatework.v1.Engine/EvaluateOutput',
+                request_serializer=gatework_dot_v1_dot_engine__pb2.EvaluateRequest.SerializeToString,
+                response_deserializer=gatework_dot_v1_dot_engine__pb2.OutputVerdict.FromString,
+                _registered_method=True)
         self.GetEvidence = channel.unary_unary(
                 '/gatework.v1.Engine/GetEvidence',
                 request_serializer=gatework_dot_v1_dot_engine__pb2.EvidenceRequest.SerializeToString,
@@ -55,6 +60,12 @@ class EngineServicer:
     """Missing associated documentation comment in .proto file."""
 
     def CheckSufficiency(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def EvaluateOutput(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -79,6 +90,11 @@ def add_EngineServicer_to_server(servicer, server):
                     servicer.CheckSufficiency,
                     request_deserializer=gatework_dot_v1_dot_engine__pb2.CheckRequest.FromString,
                     response_serializer=gatework_dot_v1_dot_engine__pb2.Verdict.SerializeToString,
+            ),
+            'EvaluateOutput': grpc.unary_unary_rpc_method_handler(
+                    servicer.EvaluateOutput,
+                    request_deserializer=gatework_dot_v1_dot_engine__pb2.EvaluateRequest.FromString,
+                    response_serializer=gatework_dot_v1_dot_engine__pb2.OutputVerdict.SerializeToString,
             ),
             'GetEvidence': grpc.unary_unary_rpc_method_handler(
                     servicer.GetEvidence,
@@ -118,6 +134,33 @@ class Engine:
             '/gatework.v1.Engine/CheckSufficiency',
             gatework_dot_v1_dot_engine__pb2.CheckRequest.SerializeToString,
             gatework_dot_v1_dot_engine__pb2.Verdict.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def EvaluateOutput(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gatework.v1.Engine/EvaluateOutput',
+            gatework_dot_v1_dot_engine__pb2.EvaluateRequest.SerializeToString,
+            gatework_dot_v1_dot_engine__pb2.OutputVerdict.FromString,
             options,
             channel_credentials,
             insecure,
