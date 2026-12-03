@@ -16,10 +16,11 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
-from gatework.engines.memory import Requirement
+from gatework.engines.memory import OutputRule, Requirement
 from gatework.evidence import (
     EvidenceItem,
     MissingItem,
+    OutputVerdict,
     Provenance,
     UnknownRubricError,
     UnknownSourceError,
@@ -76,7 +77,12 @@ class InProcessEngine:
         self._native.add_source(name, json.dumps(payload))
 
     def add_rubric(
-        self, ref: str, requires: Iterable[Requirement], *, certified: bool = True
+        self,
+        ref: str,
+        requires: Iterable[Requirement],
+        *,
+        certified: bool = True,
+        outputs: Iterable[OutputRule] = (),
     ) -> None:
         rubric_id, _, label = ref.partition("@")
         lines = [f"id: {rubric_id}", "requires:"]
@@ -86,6 +92,13 @@ class InProcessEngine:
             lines.extend(f"      {_yaml_scalar(k)}: {_yaml_scalar(v)}" for k, v in req.key.items())
             if req.max_age_secs is not None:
                 lines.append(f"    max_age_secs: {req.max_age_secs}")
+        rules = list(outputs)
+        if rules:
+            lines.append("outputs:")
+            for rule in rules:
+                lines.append(f"  - check: {_yaml_scalar(rule.check)}")
+                lines.append(f"    on_fail: {rule.on_fail}")
+                lines.append(f"    reason: {_yaml_scalar(rule.reason)}")
         native_ref = self._native.add_rubric(
             "\n".join(lines) + "\n", "certified" if certified else "draft"
         )
@@ -107,6 +120,28 @@ class InProcessEngine:
             missing=tuple(MissingItem(m["source"], m["reason"]) for m in raw["missing"]),
             blocking=raw["blocking"],
             evidence=tuple(_evidence(item, now) for item in raw["evidence"]),
+        )
+
+    def evaluate_output(
+        self, rubric_ref: str, context: dict[str, Any], output: dict[str, Any]
+    ) -> OutputVerdict:
+        native_ref, version = self._aliases.get(rubric_ref, (rubric_ref, ""))
+        try:
+            raw = json.loads(
+                self._native.evaluate(
+                    native_ref, json.dumps(context), json.dumps(output), self._clock()
+                )
+            )
+        except self._errors.UnknownRubric as exc:
+            raise UnknownRubricError(str(exc)) from exc
+        return OutputVerdict(
+            decision=raw["decision"],
+            rubric_id=raw["rubric_id"],
+            rubric_version=version or raw["rubric_version"],
+            reason=raw["reason"],
+            check=raw["check"],
+            blocking=raw["blocking"],
+            missing=tuple(MissingItem(m["source"], m["reason"]) for m in raw["missing"]),
         )
 
     def get(self, source: str, **key: Any) -> dict[str, Any] | None:

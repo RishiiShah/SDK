@@ -59,6 +59,8 @@ class Step:
     rules: tuple[Rule, ...] = ()
     pre_rules: tuple[Rule, ...] = ()
     sufficiency: str | None = None
+    #: Rubric whose `outputs` checks judge this step's output (engine-side).
+    output_rubric: str | None = None
     max_retries: int = 0
     on_insufficient: OnInsufficient = "escalate"
     next: Callable[[BaseModel | None], str | None] | None = None
@@ -71,6 +73,33 @@ class RunResult:
     outputs: dict[str, BaseModel] = field(default_factory=dict)
     reason: str | None = None
     trace: Trace = field(default_factory=Trace)
+
+
+def _apply_output_check(
+    decision: GateDecision,
+    judged: str,
+    reason: str,
+    blocking: bool,
+    *,
+    warn: bool,
+    attempt: int,
+    max_retries: int,
+) -> GateDecision:
+    """Fold the engine's output judgement into the gate decision. Uncertified rubrics and warn mode
+    record without enforcing."""
+    if judged == "pass":
+        return decision
+    if not blocking or warn:
+        return GateDecision(
+            "allow", decision.reason, decision.value, decision.rule_results, would_block=True
+        )
+    if judged == "escalate":
+        return GateDecision("escalate", reason, decision.value, decision.rule_results)
+    if attempt < max_retries:
+        return GateDecision("retry", reason, decision.value, decision.rule_results)
+    return GateDecision(
+        "escalate", f"retries exhausted: {reason}", decision.value, decision.rule_results
+    )
 
 
 def _escalation_evidence(record: dict[str, Any]) -> list[Any]:
@@ -113,6 +142,7 @@ class Workflow:
         rules: Sequence[Rule] = (),
         pre_rules: Sequence[Rule] = (),
         sufficiency: str | None = None,
+        output_rubric: str | None = None,
         max_retries: int = 0,
         on_insufficient: OnInsufficient = "escalate",
         next: Callable[[BaseModel | None], str | None] | None = None,  # noqa: A002
@@ -121,6 +151,8 @@ class Workflow:
             raise ValueError(f"duplicate step name: {name}")
         if max_retries < 0:
             raise ValueError("max_retries must be >= 0")
+        if output_rubric is not None and output is None:
+            raise ValueError("output_rubric needs an output contract to judge")
         previous = list(self._steps)[-1] if self._steps else None
         self._steps[name] = Step(
             name,
@@ -128,6 +160,7 @@ class Workflow:
             tuple(rules),
             tuple(pre_rules),
             sufficiency,
+            output_rubric,
             max_retries,
             on_insufficient,
             next,
@@ -155,8 +188,12 @@ class Workflow:
     ) -> RunResult:
         if not self._steps:
             raise ValueError("workflow has no steps")
-        if self._engine is None and any(s.sufficiency for s in self._steps.values()):
-            raise ValueError("a step declares sufficiency but the workflow has no engine")
+        if self._engine is None and any(
+            s.sufficiency or s.output_rubric for s in self._steps.values()
+        ):
+            raise ValueError(
+                "a step declares sufficiency or output_rubric but the workflow has no engine"
+            )
 
         ctx = dict(context or {})
         result = RunResult(
@@ -330,6 +367,43 @@ class Workflow:
             decision: GateDecision = gate.evaluate(
                 step.output, raw, step.rules, attempt=attempt, max_retries=step.max_retries
             )
+            output_check: dict[str, Any] | None = None
+            if (
+                step.output_rubric is not None
+                and decision.action == "allow"
+                and not decision.would_block
+            ):
+                assert recorder is not None  # checked in run()
+                try:
+                    judged = recorder.evaluate_output(
+                        step.output_rubric,
+                        ctx,
+                        decision.value.model_dump(mode="json"),  # type: ignore[union-attr]
+                    )
+                except EngineUnavailableError as exc:
+                    decision = GateDecision(
+                        "escalate",
+                        f"engine unavailable: {exc}",
+                        decision.value,
+                        decision.rule_results,
+                    )
+                else:
+                    output_check = {
+                        "decision": judged.decision,
+                        "reason": judged.reason,
+                        "check": judged.check,
+                        "rubric": judged.rubric_ref,
+                        "blocking": judged.blocking,
+                    }
+                    decision = _apply_output_check(
+                        decision,
+                        judged.decision,
+                        judged.reason,
+                        judged.blocking,
+                        warn=self._warn_mode,
+                        attempt=attempt,
+                        max_retries=step.max_retries,
+                    )
             record["attempts"].append(
                 {
                     "attempt": attempt,
@@ -347,6 +421,7 @@ class Workflow:
                         for r in decision.rule_results
                     ],
                     "evidence_reads": list(recorder.reads) if recorder is not None else [],
+                    **({"output_check": output_check} if output_check is not None else {}),
                 }
             )
             if decision.action == "retry":

@@ -9,17 +9,25 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
+from gatework.engines.mini_cel import ExpressionError, evaluate
 from gatework.evidence import (
     EvidenceItem,
     MissingItem,
+    OutputVerdict,
     UnknownRubricError,
     UnknownSourceError,
     Verdict,
 )
 
-__all__ = ["InMemoryEngine", "Requirement", "UnknownRubricError", "UnknownSourceError"]
+__all__ = [
+    "InMemoryEngine",
+    "OutputRule",
+    "Requirement",
+    "UnknownRubricError",
+    "UnknownSourceError",
+]
 
 
 @dataclass(frozen=True)
@@ -31,10 +39,23 @@ class Requirement:
     max_age_secs: int | None = None
 
 
+@dataclass(frozen=True)
+class OutputRule:
+    """A rubric output check: CEL over `output` and `evidence` (records keyed by source).
+
+    The in-memory engine supports a strict subset of CEL (see ``mini_cel``); the real engine
+    runs full CEL."""
+
+    check: str
+    on_fail: Literal["block", "escalate"]
+    reason: str
+
+
 @dataclass
 class _Rubric:
     requires: tuple[Requirement, ...]
     certified: bool
+    outputs: tuple[OutputRule, ...] = ()
 
 
 @dataclass
@@ -54,9 +75,14 @@ class InMemoryEngine:
         self._sources[name] = _Source([dict(r) for r in records], freshness_secs)
 
     def add_rubric(
-        self, ref: str, requires: Iterable[Requirement], *, certified: bool = True
+        self,
+        ref: str,
+        requires: Iterable[Requirement],
+        *,
+        certified: bool = True,
+        outputs: Iterable[OutputRule] = (),
     ) -> None:
-        self._rubrics[ref] = _Rubric(tuple(requires), certified)
+        self._rubrics[ref] = _Rubric(tuple(requires), certified, tuple(outputs))
 
     # --- EngineClient ---------------------------------------------------------------
 
@@ -117,6 +143,36 @@ class InMemoryEngine:
             blocking=rubric.certified,
             evidence=tuple(found),
         )
+
+    def evaluate_output(
+        self, rubric_ref: str, context: dict[str, Any], output: dict[str, Any]
+    ) -> OutputVerdict:
+        verdict = self.check_sufficiency(rubric_ref, context)
+        rubric = self._rubrics[rubric_ref]
+        base = {
+            "rubric_id": verdict.rubric_id,
+            "rubric_version": verdict.rubric_version,
+            "blocking": rubric.certified,
+        }
+        if not rubric.outputs:
+            return OutputVerdict("pass", **base)  # type: ignore[arg-type]
+        if verdict.status == "insufficient":
+            return OutputVerdict(
+                "escalate",
+                reason="cannot check the output: the evidence is insufficient",
+                missing=verdict.missing,
+                **base,  # type: ignore[arg-type]
+            )
+        evidence = {e.source: e.value for e in verdict.evidence}
+        for rule in rubric.outputs:
+            try:
+                if evaluate(rule.check, {"output": output, "evidence": evidence}):
+                    continue
+                decision, reason = rule.on_fail, rule.reason
+            except ExpressionError as exc:
+                decision, reason = "escalate", f"{rule.reason} (the check could not run: {exc})"
+            return OutputVerdict(decision, reason=reason, check=rule.check, **base)  # type: ignore[arg-type]
+        return OutputVerdict("pass", **base)  # type: ignore[arg-type]
 
     # --- internals ------------------------------------------------------------------
 

@@ -82,6 +82,32 @@ class FakeEngineServicer(pb_grpc.EngineServicer):
             ],
         )
 
+    def EvaluateOutput(self, request: Any, context: grpc.ServicerContext) -> Any:  # noqa: N802
+        self._check_version(request, context)
+        try:
+            v = self.engine.evaluate_output(
+                request.rubric_ref,
+                json.loads(request.context_json or "{}"),
+                json.loads(request.output_json),
+            )
+        except UnknownRubricError as exc:
+            context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+        decision = {
+            "pass": pb.DECISION_PASS,
+            "block": pb.DECISION_BLOCK,
+            "escalate": pb.DECISION_ESCALATE,
+        }[v.decision]
+        return pb.OutputVerdict(
+            api_version=API_VERSION,
+            decision=decision,
+            reason=v.reason,
+            check=v.check,
+            rubric_id=v.rubric_id,
+            rubric_version=v.rubric_version,
+            blocking=v.blocking,
+            missing=[pb.MissingItem(source=m.source, reason=m.reason) for m in v.missing],
+        )
+
     def GetEvidence(self, request: Any, context: grpc.ServicerContext) -> Any:  # noqa: N802
         self._check_version(request, context)
         key = json.loads(request.key_json)

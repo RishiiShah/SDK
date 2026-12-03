@@ -60,6 +60,23 @@ class Verdict:
         return f"{self.rubric_id}@{self.rubric_version}"
 
 
+@dataclass(frozen=True)
+class OutputVerdict:
+    """The engine's judgement of a model output against the rubric's `outputs` checks."""
+
+    decision: Literal["pass", "block", "escalate"]
+    rubric_id: str
+    rubric_version: str
+    reason: str = ""
+    check: str = ""
+    blocking: bool = False  # only certified rubrics enforce
+    missing: tuple[MissingItem, ...] = ()
+
+    @property
+    def rubric_ref(self) -> str:
+        return f"{self.rubric_id}@{self.rubric_version}"
+
+
 class EngineError(Exception):
     """Base class for engine failures."""
 
@@ -84,6 +101,10 @@ class EngineUnavailableError(EngineError):
 class EngineClient(Protocol):
     def check_sufficiency(self, rubric_ref: str, context: dict[str, Any]) -> Verdict: ...
 
+    def evaluate_output(
+        self, rubric_ref: str, context: dict[str, Any], output: dict[str, Any]
+    ) -> OutputVerdict: ...
+
     def get(self, source: str, **key: Any) -> dict[str, Any] | None: ...
 
     def exists(self, source: str, **key: Any) -> bool: ...
@@ -101,6 +122,11 @@ class RecordingEngine:
 
     def check_sufficiency(self, rubric_ref: str, context: dict[str, Any]) -> Verdict:
         return self._inner.check_sufficiency(rubric_ref, context)
+
+    def evaluate_output(
+        self, rubric_ref: str, context: dict[str, Any], output: dict[str, Any]
+    ) -> OutputVerdict:
+        return self._inner.evaluate_output(rubric_ref, context, output)
 
     def get(self, source: str, **key: Any) -> dict[str, Any] | None:
         value = self._inner.get(source, **key)

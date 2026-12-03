@@ -20,6 +20,7 @@ from gatework.evidence import (
     EngineUnavailableError,
     EvidenceItem,
     MissingItem,
+    OutputVerdict,
     Provenance,
     UnknownRubricError,
     UnknownSourceError,
@@ -62,6 +63,34 @@ class GrpcEngine:
         )
         reply = self._call(self._stub.CheckSufficiency, request, not_found=UnknownRubricError)
         return _verdict_from_pb(reply)
+
+    def evaluate_output(
+        self, rubric_ref: str, context: dict[str, Any], output: dict[str, Any]
+    ) -> OutputVerdict:
+        request = pb.EvaluateRequest(
+            api_version=self._api_version,
+            tenant=self._tenant,
+            rubric_ref=rubric_ref,
+            context_json=json.dumps(context),
+            output_json=json.dumps(output),
+        )
+        reply = self._call(self._stub.EvaluateOutput, request, not_found=UnknownRubricError)
+        decisions = {
+            pb.DECISION_PASS: "pass",
+            pb.DECISION_BLOCK: "block",
+            pb.DECISION_ESCALATE: "escalate",
+        }
+        if reply.decision not in decisions:
+            raise EngineError(f"engine returned an unspecified output decision ({reply.decision})")
+        return OutputVerdict(
+            decision=decisions[reply.decision],  # type: ignore[arg-type]
+            rubric_id=reply.rubric_id,
+            rubric_version=reply.rubric_version,
+            reason=reply.reason,
+            check=reply.check,
+            blocking=reply.blocking,
+            missing=tuple(MissingItem(m.source, m.reason) for m in reply.missing),
+        )
 
     def get(self, source: str, **key: Any) -> dict[str, Any] | None:
         reply = self._call(
