@@ -47,6 +47,7 @@ message Verdict {
   string rubric_version = 5;
   bool blocking = 6; // true only for certified rubrics decided on extracted evidence
   repeated Evidence evidence = 7;
+  repeated MissingItem warnings = 8; // failing warn checks, gaps in corroborating sources; never change status
 }
 
 message CheckRequest {
@@ -100,6 +101,7 @@ message OutputVerdict {
   string rubric_version = 6;
   bool blocking = 7;          // false for uncertified rubrics: advisory only
   repeated MissingItem missing = 8;   // evidence that could not be fetched (decision is escalate)
+  repeated MissingItem warnings = 9;  // the sufficiency warnings; never change the decision
 }
 
 service Engine {

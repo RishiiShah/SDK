@@ -90,6 +90,7 @@ class GrpcEngine:
             check=reply.check,
             blocking=reply.blocking,
             missing=tuple(MissingItem(m.source, m.reason) for m in reply.missing),
+            warnings=tuple(MissingItem(m.source, m.reason) for m in reply.warnings),
         )
 
     def get(self, source: str, **key: Any) -> dict[str, Any] | None:
@@ -164,6 +165,7 @@ def _verdict_from_pb(reply: Any) -> Verdict:
         rubric_id=reply.rubric_id,
         rubric_version=reply.rubric_version,
         missing=tuple(MissingItem(m.source, m.reason) for m in reply.missing),
+        warnings=tuple(MissingItem(m.source, m.reason) for m in reply.warnings),
         blocking=reply.blocking,
         evidence=tuple(
             EvidenceItem(

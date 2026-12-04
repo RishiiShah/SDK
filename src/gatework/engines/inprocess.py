@@ -118,6 +118,7 @@ class InProcessEngine:
             rubric_id=raw["rubric_id"],
             rubric_version=version or raw["rubric_version"],
             missing=tuple(MissingItem(m["source"], m["reason"]) for m in raw["missing"]),
+            warnings=tuple(MissingItem(m["source"], m["reason"]) for m in raw.get("warnings", [])),
             blocking=raw["blocking"],
             evidence=tuple(_evidence(item, now) for item in raw["evidence"]),
         )
@@ -142,6 +143,7 @@ class InProcessEngine:
             check=raw["check"],
             blocking=raw["blocking"],
             missing=tuple(MissingItem(m["source"], m["reason"]) for m in raw["missing"]),
+            warnings=tuple(MissingItem(m["source"], m["reason"]) for m in raw.get("warnings", [])),
         )
 
     def get(self, source: str, **key: Any) -> dict[str, Any] | None:

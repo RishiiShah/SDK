@@ -303,6 +303,8 @@ class Workflow:
 
             record["sufficiency"] = verdict.status
             record["missing"] = [str(m) for m in verdict.missing]
+            if verdict.warnings:
+                record["warnings"] = [str(m) for m in verdict.warnings]
             record["blocking"] = verdict.blocking
             record["evidence"] = [e.to_trace() for e in verdict.evidence]
             if verdict.rubric_version:
@@ -395,6 +397,8 @@ class Workflow:
                         "rubric": judged.rubric_ref,
                         "blocking": judged.blocking,
                     }
+                    if judged.warnings:
+                        output_check["warnings"] = [str(m) for m in judged.warnings]
                     decision = _apply_output_check(
                         decision,
                         judged.decision,

@@ -54,6 +54,8 @@ class Verdict:
     missing: tuple[MissingItem, ...] = ()
     blocking: bool = False  # only certified rubrics decided on extracted evidence block
     evidence: tuple[EvidenceItem, ...] = ()
+    # Failing warn checks and gaps in corroborating sources. They never change the status.
+    warnings: tuple[MissingItem, ...] = ()
 
     @property
     def rubric_ref(self) -> str:
@@ -71,6 +73,7 @@ class OutputVerdict:
     check: str = ""
     blocking: bool = False  # only certified rubrics enforce
     missing: tuple[MissingItem, ...] = ()
+    warnings: tuple[MissingItem, ...] = ()  # the sufficiency warnings; never change the decision
 
     @property
     def rubric_ref(self) -> str:

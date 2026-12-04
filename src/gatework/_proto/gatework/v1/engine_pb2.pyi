@@ -75,7 +75,7 @@ class MissingItem(_message.Message):
     def __init__(self, source: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class Verdict(_message.Message):
-    __slots__ = ("api_version", "status", "missing", "rubric_id", "rubric_version", "blocking", "evidence")
+    __slots__ = ("api_version", "status", "missing", "rubric_id", "rubric_version", "blocking", "evidence", "warnings")
     API_VERSION_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     MISSING_FIELD_NUMBER: _ClassVar[int]
@@ -83,6 +83,7 @@ class Verdict(_message.Message):
     RUBRIC_VERSION_FIELD_NUMBER: _ClassVar[int]
     BLOCKING_FIELD_NUMBER: _ClassVar[int]
     EVIDENCE_FIELD_NUMBER: _ClassVar[int]
+    WARNINGS_FIELD_NUMBER: _ClassVar[int]
     api_version: str
     status: VerdictStatus
     missing: _containers.RepeatedCompositeFieldContainer[MissingItem]
@@ -90,7 +91,8 @@ class Verdict(_message.Message):
     rubric_version: str
     blocking: bool
     evidence: _containers.RepeatedCompositeFieldContainer[Evidence]
-    def __init__(self, api_version: _Optional[str] = ..., status: _Optional[_Union[VerdictStatus, str]] = ..., missing: _Optional[_Iterable[_Union[MissingItem, _Mapping]]] = ..., rubric_id: _Optional[str] = ..., rubric_version: _Optional[str] = ..., blocking: _Optional[bool] = ..., evidence: _Optional[_Iterable[_Union[Evidence, _Mapping]]] = ...) -> None: ...
+    warnings: _containers.RepeatedCompositeFieldContainer[MissingItem]
+    def __init__(self, api_version: _Optional[str] = ..., status: _Optional[_Union[VerdictStatus, str]] = ..., missing: _Optional[_Iterable[_Union[MissingItem, _Mapping]]] = ..., rubric_id: _Optional[str] = ..., rubric_version: _Optional[str] = ..., blocking: _Optional[bool] = ..., evidence: _Optional[_Iterable[_Union[Evidence, _Mapping]]] = ..., warnings: _Optional[_Iterable[_Union[MissingItem, _Mapping]]] = ...) -> None: ...
 
 class CheckRequest(_message.Message):
     __slots__ = ("api_version", "tenant", "rubric_ref", "context_json")
@@ -149,7 +151,7 @@ class EvaluateRequest(_message.Message):
     def __init__(self, api_version: _Optional[str] = ..., tenant: _Optional[str] = ..., rubric_ref: _Optional[str] = ..., context_json: _Optional[str] = ..., output_json: _Optional[str] = ...) -> None: ...
 
 class OutputVerdict(_message.Message):
-    __slots__ = ("api_version", "decision", "reason", "check", "rubric_id", "rubric_version", "blocking", "missing")
+    __slots__ = ("api_version", "decision", "reason", "check", "rubric_id", "rubric_version", "blocking", "missing", "warnings")
     API_VERSION_FIELD_NUMBER: _ClassVar[int]
     DECISION_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
@@ -158,6 +160,7 @@ class OutputVerdict(_message.Message):
     RUBRIC_VERSION_FIELD_NUMBER: _ClassVar[int]
     BLOCKING_FIELD_NUMBER: _ClassVar[int]
     MISSING_FIELD_NUMBER: _ClassVar[int]
+    WARNINGS_FIELD_NUMBER: _ClassVar[int]
     api_version: str
     decision: Decision
     reason: str
@@ -166,4 +169,5 @@ class OutputVerdict(_message.Message):
     rubric_version: str
     blocking: bool
     missing: _containers.RepeatedCompositeFieldContainer[MissingItem]
-    def __init__(self, api_version: _Optional[str] = ..., decision: _Optional[_Union[Decision, str]] = ..., reason: _Optional[str] = ..., check: _Optional[str] = ..., rubric_id: _Optional[str] = ..., rubric_version: _Optional[str] = ..., blocking: _Optional[bool] = ..., missing: _Optional[_Iterable[_Union[MissingItem, _Mapping]]] = ...) -> None: ...
+    warnings: _containers.RepeatedCompositeFieldContainer[MissingItem]
+    def __init__(self, api_version: _Optional[str] = ..., decision: _Optional[_Union[Decision, str]] = ..., reason: _Optional[str] = ..., check: _Optional[str] = ..., rubric_id: _Optional[str] = ..., rubric_version: _Optional[str] = ..., blocking: _Optional[bool] = ..., missing: _Optional[_Iterable[_Union[MissingItem, _Mapping]]] = ..., warnings: _Optional[_Iterable[_Union[MissingItem, _Mapping]]] = ...) -> None: ...

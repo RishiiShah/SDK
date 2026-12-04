@@ -29,6 +29,7 @@ class FakeEngineServicer(pb_grpc.EngineServicer):
         self.seen_tenants: list[str] = []
         self.override_verdict_status: Any = None
         self.override_provenance: Any = None
+        self.override_warnings: list[Any] = []
 
     def _check_version(self, request: Any, context: grpc.ServicerContext) -> None:
         if request.api_version != API_VERSION:
@@ -61,6 +62,9 @@ class FakeEngineServicer(pb_grpc.EngineServicer):
             if self.override_verdict_status is not None
             else status,
             missing=[pb.MissingItem(source=m.source, reason=m.reason) for m in verdict.missing],
+            warnings=[
+                pb.MissingItem(source=m.source, reason=m.reason) for m in self.override_warnings
+            ],
             rubric_id=verdict.rubric_id,
             rubric_version=verdict.rubric_version,
             blocking=verdict.blocking,
