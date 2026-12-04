@@ -24,39 +24,43 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18gatework/v1/engine.proto\x12\x0bgatework.v1\"B\n\rNormalization\x12\x0e\n\x06source\x18\x01 \x01(\t\x12\x0c\n\x04path\x18\x02 \x01(\t\x12\x13\n\x0b\x64\x65scription\x18\x03 \x01(\t\"\xd7\x01\n\x08\x45vidence\x12\x0e\n\x06source\x18\x01 \x01(\t\x12\x0b\n\x03key\x18\x02 \x01(\t\x12\x12\n\nvalue_json\x18\x03 \x01(\t\x12+\n\nprovenance\x18\x04 \x01(\x0e\x32\x17.gatework.v1.Provenance\x12\x16\n\x0e\x66reshness_secs\x18\x05 \x01(\x04\x12\x0f\n\x07quality\x18\x06 \x01(\x01\x12\x32\n\x0enormalizations\x18\x07 \x03(\x0b\x32\x1a.gatework.v1.Normalization\x12\x10\n\x08key_json\x18\x08 \x01(\t\"-\n\x0bMissingItem\x12\x0e\n\x06source\x18\x01 \x01(\t\x12\x0e\n\x06reason\x18\x02 \x01(\t\"\x87\x02\n\x07Verdict\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12*\n\x06status\x18\x02 \x01(\x0e\x32\x1a.gatework.v1.VerdictStatus\x12)\n\x07missing\x18\x03 \x03(\x0b\x32\x18.gatework.v1.MissingItem\x12\x11\n\trubric_id\x18\x04 \x01(\t\x12\x16\n\x0erubric_version\x18\x05 \x01(\t\x12\x10\n\x08\x62locking\x18\x06 \x01(\x08\x12\'\n\x08\x65vidence\x18\x07 \x03(\x0b\x32\x15.gatework.v1.Evidence\x12*\n\x08warnings\x18\x08 \x03(\x0b\x32\x18.gatework.v1.MissingItem\"]\n\x0c\x43heckRequest\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\x0e\n\x06tenant\x18\x02 \x01(\t\x12\x12\n\nrubric_ref\x18\x03 \x01(\t\x12\x14\n\x0c\x63ontext_json\x18\x04 \x01(\t\"X\n\x0f\x45videnceRequest\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\x0e\n\x06tenant\x18\x02 \x01(\t\x12\x0e\n\x06source\x18\x03 \x01(\t\x12\x10\n\x08key_json\x18\x04 \x01(\t\"\\\n\rEvidenceReply\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\r\n\x05\x66ound\x18\x02 \x01(\x08\x12\'\n\x08\x65vidence\x18\x03 \x01(\x0b\x32\x15.gatework.v1.Evidence\"2\n\x0b\x45xistsReply\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\x0e\n\x06\x65xists\x18\x02 \x01(\x08\"u\n\x0f\x45valuateRequest\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\x0e\n\x06tenant\x18\x02 \x01(\t\x12\x12\n\nrubric_ref\x18\x03 \x01(\t\x12\x14\n\x0c\x63ontext_json\x18\x04 \x01(\t\x12\x13\n\x0boutput_json\x18\x05 \x01(\t\"\x80\x02\n\rOutputVerdict\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\'\n\x08\x64\x65\x63ision\x18\x02 \x01(\x0e\x32\x15.gatework.v1.Decision\x12\x0e\n\x06reason\x18\x03 \x01(\t\x12\r\n\x05\x63heck\x18\x04 \x01(\t\x12\x11\n\trubric_id\x18\x05 \x01(\t\x12\x16\n\x0erubric_version\x18\x06 \x01(\t\x12\x10\n\x08\x62locking\x18\x07 \x01(\x08\x12)\n\x07missing\x18\x08 \x03(\x0b\x32\x18.gatework.v1.MissingItem\x12*\n\x08warnings\x18\t \x03(\x0b\x32\x18.gatework.v1.MissingItem*[\n\nProvenance\x12\x1a\n\x16PROVENANCE_UNSPECIFIED\x10\x00\x12\x18\n\x14PROVENANCE_EXTRACTED\x10\x01\x12\x17\n\x13PROVENANCE_INFERRED\x10\x02*o\n\rVerdictStatus\x12\x1e\n\x1aVERDICT_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n\x19VERDICT_STATUS_SUFFICIENT\x10\x01\x12\x1f\n\x1bVERDICT_STATUS_INSUFFICIENT\x10\x02*b\n\x08\x44\x65\x63ision\x12\x18\n\x14\x44\x45\x43ISION_UNSPECIFIED\x10\x00\x12\x11\n\rDECISION_PASS\x10\x01\x12\x12\n\x0e\x44\x45\x43ISION_BLOCK\x10\x02\x12\x15\n\x11\x44\x45\x43ISION_ESCALATE\x10\x03\x32\xa4\x02\n\x06\x45ngine\x12\x43\n\x10\x43heckSufficiency\x12\x19.gatework.v1.CheckRequest\x1a\x14.gatework.v1.Verdict\x12J\n\x0e\x45valuateOutput\x12\x1c.gatework.v1.EvaluateRequest\x1a\x1a.gatework.v1.OutputVerdict\x12G\n\x0bGetEvidence\x12\x1c.gatework.v1.EvidenceRequest\x1a\x1a.gatework.v1.EvidenceReply\x12@\n\x06\x45xists\x12\x1c.gatework.v1.EvidenceRequest\x1a\x18.gatework.v1.ExistsReplyb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18gatework/v1/engine.proto\x12\x0bgatework.v1\"B\n\rNormalization\x12\x0e\n\x06source\x18\x01 \x01(\t\x12\x0c\n\x04path\x18\x02 \x01(\t\x12\x13\n\x0b\x64\x65scription\x18\x03 \x01(\t\"\x94\x02\n\x08\x45vidence\x12\x0e\n\x06source\x18\x01 \x01(\t\x12\x0b\n\x03key\x18\x02 \x01(\t\x12\x12\n\nvalue_json\x18\x03 \x01(\t\x12+\n\nprovenance\x18\x04 \x01(\x0e\x32\x17.gatework.v1.Provenance\x12\x16\n\x0e\x66reshness_secs\x18\x05 \x01(\x04\x12\x0f\n\x07quality\x18\x06 \x01(\x01\x12\x32\n\x0enormalizations\x18\x07 \x03(\x0b\x32\x1a.gatework.v1.Normalization\x12\x10\n\x08key_json\x18\x08 \x01(\t\x12(\n\tread_mode\x18\t \x01(\x0e\x32\x15.gatework.v1.ReadMode\x12\x11\n\treference\x18\n \x01(\t\"-\n\x0bMissingItem\x12\x0e\n\x06source\x18\x01 \x01(\t\x12\x0e\n\x06reason\x18\x02 \x01(\t\"\x87\x02\n\x07Verdict\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12*\n\x06status\x18\x02 \x01(\x0e\x32\x1a.gatework.v1.VerdictStatus\x12)\n\x07missing\x18\x03 \x03(\x0b\x32\x18.gatework.v1.MissingItem\x12\x11\n\trubric_id\x18\x04 \x01(\t\x12\x16\n\x0erubric_version\x18\x05 \x01(\t\x12\x10\n\x08\x62locking\x18\x06 \x01(\x08\x12\'\n\x08\x65vidence\x18\x07 \x03(\x0b\x32\x15.gatework.v1.Evidence\x12*\n\x08warnings\x18\x08 \x03(\x0b\x32\x18.gatework.v1.MissingItem\"]\n\x0c\x43heckRequest\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\x0e\n\x06tenant\x18\x02 \x01(\t\x12\x12\n\nrubric_ref\x18\x03 \x01(\t\x12\x14\n\x0c\x63ontext_json\x18\x04 \x01(\t\"\x82\x01\n\x0f\x45videnceRequest\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\x0e\n\x06tenant\x18\x02 \x01(\t\x12\x0e\n\x06source\x18\x03 \x01(\t\x12\x10\n\x08key_json\x18\x04 \x01(\t\x12(\n\tread_mode\x18\x05 \x01(\x0e\x32\x15.gatework.v1.ReadMode\"\x86\x01\n\rEvidenceReply\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\r\n\x05\x66ound\x18\x02 \x01(\x08\x12\'\n\x08\x65vidence\x18\x03 \x01(\x0b\x32\x15.gatework.v1.Evidence\x12(\n\tread_mode\x18\x04 \x01(\x0e\x32\x15.gatework.v1.ReadMode\"\\\n\x0b\x45xistsReply\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\x0e\n\x06\x65xists\x18\x02 \x01(\x08\x12(\n\tread_mode\x18\x03 \x01(\x0e\x32\x15.gatework.v1.ReadMode\"\xa6\x01\n\x0f\x45valuateRequest\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\x0e\n\x06tenant\x18\x02 \x01(\t\x12\x12\n\nrubric_ref\x18\x03 \x01(\t\x12\x14\n\x0c\x63ontext_json\x18\x04 \x01(\t\x12\x13\n\x0boutput_json\x18\x05 \x01(\t\x12/\n\x0cverification\x18\x06 \x01(\x0e\x32\x19.gatework.v1.Verification\"\xda\x02\n\rOutputVerdict\x12\x13\n\x0b\x61pi_version\x18\x01 \x01(\t\x12\'\n\x08\x64\x65\x63ision\x18\x02 \x01(\x0e\x32\x15.gatework.v1.Decision\x12\x0e\n\x06reason\x18\x03 \x01(\t\x12\r\n\x05\x63heck\x18\x04 \x01(\t\x12\x11\n\trubric_id\x18\x05 \x01(\t\x12\x16\n\x0erubric_version\x18\x06 \x01(\t\x12\x10\n\x08\x62locking\x18\x07 \x01(\x08\x12)\n\x07missing\x18\x08 \x03(\x0b\x32\x18.gatework.v1.MissingItem\x12*\n\x08warnings\x18\t \x03(\x0b\x32\x18.gatework.v1.MissingItem\x12/\n\x0cverification\x18\n \x01(\x0e\x32\x19.gatework.v1.Verification\x12\'\n\x08\x65vidence\x18\x0b \x03(\x0b\x32\x15.gatework.v1.Evidence*[\n\nProvenance\x12\x1a\n\x16PROVENANCE_UNSPECIFIED\x10\x00\x12\x18\n\x14PROVENANCE_EXTRACTED\x10\x01\x12\x17\n\x13PROVENANCE_INFERRED\x10\x02*o\n\rVerdictStatus\x12\x1e\n\x1aVERDICT_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n\x19VERDICT_STATUS_SUFFICIENT\x10\x01\x12\x1f\n\x1bVERDICT_STATUS_INSUFFICIENT\x10\x02*X\n\x08ReadMode\x12\x19\n\x15READ_MODE_UNSPECIFIED\x10\x00\x12\x14\n\x10READ_MODE_CACHED\x10\x01\x12\x1b\n\x17READ_MODE_AUTHORITATIVE\x10\x02*^\n\x0cVerification\x12\x1c\n\x18VERIFICATION_UNSPECIFIED\x10\x00\x12\x17\n\x13VERIFICATION_LEGACY\x10\x01\x12\x17\n\x13VERIFICATION_STRICT\x10\x02*b\n\x08\x44\x65\x63ision\x12\x18\n\x14\x44\x45\x43ISION_UNSPECIFIED\x10\x00\x12\x11\n\rDECISION_PASS\x10\x01\x12\x12\n\x0e\x44\x45\x43ISION_BLOCK\x10\x02\x12\x15\n\x11\x44\x45\x43ISION_ESCALATE\x10\x03\x32\xa4\x02\n\x06\x45ngine\x12\x43\n\x10\x43heckSufficiency\x12\x19.gatework.v1.CheckRequest\x1a\x14.gatework.v1.Verdict\x12J\n\x0e\x45valuateOutput\x12\x1c.gatework.v1.EvaluateRequest\x1a\x1a.gatework.v1.OutputVerdict\x12G\n\x0bGetEvidence\x12\x1c.gatework.v1.EvidenceRequest\x1a\x1a.gatework.v1.EvidenceReply\x12@\n\x06\x45xists\x12\x1c.gatework.v1.EvidenceRequest\x1a\x18.gatework.v1.ExistsReplyb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'gatework.v1.engine_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_PROVENANCE']._serialized_start=1349
-  _globals['_PROVENANCE']._serialized_end=1440
-  _globals['_VERDICTSTATUS']._serialized_start=1442
-  _globals['_VERDICTSTATUS']._serialized_end=1553
-  _globals['_DECISION']._serialized_start=1555
-  _globals['_DECISION']._serialized_end=1653
+  _globals['_PROVENANCE']._serialized_start=1678
+  _globals['_PROVENANCE']._serialized_end=1769
+  _globals['_VERDICTSTATUS']._serialized_start=1771
+  _globals['_VERDICTSTATUS']._serialized_end=1882
+  _globals['_READMODE']._serialized_start=1884
+  _globals['_READMODE']._serialized_end=1972
+  _globals['_VERIFICATION']._serialized_start=1974
+  _globals['_VERIFICATION']._serialized_end=2068
+  _globals['_DECISION']._serialized_start=2070
+  _globals['_DECISION']._serialized_end=2168
   _globals['_NORMALIZATION']._serialized_start=41
   _globals['_NORMALIZATION']._serialized_end=107
   _globals['_EVIDENCE']._serialized_start=110
-  _globals['_EVIDENCE']._serialized_end=325
-  _globals['_MISSINGITEM']._serialized_start=327
-  _globals['_MISSINGITEM']._serialized_end=372
-  _globals['_VERDICT']._serialized_start=375
-  _globals['_VERDICT']._serialized_end=638
-  _globals['_CHECKREQUEST']._serialized_start=640
-  _globals['_CHECKREQUEST']._serialized_end=733
-  _globals['_EVIDENCEREQUEST']._serialized_start=735
-  _globals['_EVIDENCEREQUEST']._serialized_end=823
-  _globals['_EVIDENCEREPLY']._serialized_start=825
-  _globals['_EVIDENCEREPLY']._serialized_end=917
-  _globals['_EXISTSREPLY']._serialized_start=919
-  _globals['_EXISTSREPLY']._serialized_end=969
-  _globals['_EVALUATEREQUEST']._serialized_start=971
-  _globals['_EVALUATEREQUEST']._serialized_end=1088
-  _globals['_OUTPUTVERDICT']._serialized_start=1091
-  _globals['_OUTPUTVERDICT']._serialized_end=1347
-  _globals['_ENGINE']._serialized_start=1656
-  _globals['_ENGINE']._serialized_end=1948
+  _globals['_EVIDENCE']._serialized_end=386
+  _globals['_MISSINGITEM']._serialized_start=388
+  _globals['_MISSINGITEM']._serialized_end=433
+  _globals['_VERDICT']._serialized_start=436
+  _globals['_VERDICT']._serialized_end=699
+  _globals['_CHECKREQUEST']._serialized_start=701
+  _globals['_CHECKREQUEST']._serialized_end=794
+  _globals['_EVIDENCEREQUEST']._serialized_start=797
+  _globals['_EVIDENCEREQUEST']._serialized_end=927
+  _globals['_EVIDENCEREPLY']._serialized_start=930
+  _globals['_EVIDENCEREPLY']._serialized_end=1064
+  _globals['_EXISTSREPLY']._serialized_start=1066
+  _globals['_EXISTSREPLY']._serialized_end=1158
+  _globals['_EVALUATEREQUEST']._serialized_start=1161
+  _globals['_EVALUATEREQUEST']._serialized_end=1327
+  _globals['_OUTPUTVERDICT']._serialized_start=1330
+  _globals['_OUTPUTVERDICT']._serialized_end=1676
+  _globals['_ENGINE']._serialized_start=2171
+  _globals['_ENGINE']._serialized_end=2463
 # @@protoc_insertion_point(module_scope)

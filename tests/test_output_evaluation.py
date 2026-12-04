@@ -183,7 +183,12 @@ def test_engine_outage_during_output_evaluation_fails_closed() -> None:
 
     class Down(InMemoryEngine):
         def evaluate_output(
-            self, rubric_ref: str, context: dict[str, Any], output: dict[str, Any]
+            self,
+            rubric_ref: str,
+            context: dict[str, Any],
+            output: dict[str, Any],
+            *,
+            verification: str = "legacy",
         ) -> OutputVerdict:
             raise EngineUnavailableError("connection refused")
 

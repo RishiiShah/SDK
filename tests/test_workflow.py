@@ -1,5 +1,7 @@
 """Requirements 1, 2, 3, 4: workflow orchestration end to end with the in-memory engine."""
 
+import copy
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -7,7 +9,8 @@ from pydantic import BaseModel
 
 from gatework import AgentRequest, Block, Escalate, Workflow, rule
 from gatework.engines.memory import InMemoryEngine, Requirement
-from gatework.evidence import EngineUnavailableError, UnknownRubricError, Verdict
+from gatework.evidence import EngineUnavailableError, OutputVerdict, UnknownRubricError, Verdict
+from gatework.trace import input_hash
 from gatework.workflow import TransitionError
 
 
@@ -327,3 +330,123 @@ def test_sufficient_verdicts_never_set_would_block() -> None:
         agent=ScriptedAgent(GOOD), task="t", context=CTX_US
     )
     assert result.trace.records[0]["would_block"] is False
+
+
+# --- F01: agent edits to request.context never change the verified scope ---------------------
+
+
+class OrderAnswer(BaseModel):
+    order_id: str
+    amount: float
+
+
+class OrderEngine:
+    """Sufficient for any context. Judges an answer against the order the output check receives."""
+
+    def __init__(self, key: Callable[[dict[str, Any]], str] = lambda ctx: ctx["order_id"]) -> None:
+        self.key = key
+        self.judged: list[dict[str, Any]] = []
+
+    def check_sufficiency(self, rubric_ref: str, context: dict[str, Any]) -> Verdict:
+        return Verdict("sufficient", "orders", "v1", blocking=True)
+
+    def evaluate_output(
+        self,
+        rubric_ref: str,
+        context: dict[str, Any],
+        output: dict[str, Any],
+        *,
+        verification: str = "legacy",
+    ) -> OutputVerdict:
+        self.judged.append(copy.deepcopy(context))
+        ok = output["order_id"] == self.key(context)
+        return OutputVerdict("pass" if ok else "block", "orders", "v1", blocking=True)
+
+    def get(self, source: str, **key: Any) -> dict[str, Any] | None:
+        return None
+
+    def exists(self, source: str, **key: Any) -> bool:
+        return False
+
+
+def order_workflow(engine: OrderEngine, *, max_retries: int = 0) -> Workflow:
+    wf = Workflow("orders", engine=engine)
+    wf.step("lookup", sufficiency="orders")
+    wf.step("answer", output=OrderAnswer, output_rubric="orders", max_retries=max_retries)
+    return wf
+
+
+def test_agent_edits_to_its_request_do_not_change_the_verified_order() -> None:
+    engine = OrderEngine()
+    caller_context = {"order_id": "A"}
+
+    def agent(request: AgentRequest) -> dict[str, Any]:
+        request.context["order_id"] = "B"
+        return {"order_id": "B", "amount": 99.0}
+
+    result = order_workflow(engine).run(agent=agent, task="t", context=caller_context)
+    assert result.status == "escalated"
+    assert "answer" not in result.outputs
+    assert engine.judged == [{"order_id": "A"}]
+    assert caller_context == {"order_id": "A"}
+
+
+def test_nested_edits_to_request_context_do_not_change_the_verified_scope() -> None:
+    engine = OrderEngine(key=lambda ctx: ctx["order"]["id"])
+
+    def agent(request: AgentRequest) -> dict[str, Any]:
+        request.context["order"]["id"] = "B"
+        return {"order_id": "B", "amount": 99.0}
+
+    result = order_workflow(engine).run(agent=agent, task="t", context={"order": {"id": "A"}})
+    assert result.status == "escalated"
+    assert engine.judged == [{"order": {"id": "A"}}]
+
+
+def test_a_retry_starts_from_the_original_scope_not_the_failed_attempt() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def agent(request: AgentRequest) -> dict[str, Any]:
+        seen.append(copy.deepcopy(request.context))
+        if request.attempt == 0:
+            request.context["order_id"] = "B"
+            return {"order_id": "B", "amount": 99.0}
+        return {"order_id": "A", "amount": 5.0}
+
+    result = order_workflow(OrderEngine(), max_retries=1).run(
+        agent=agent, task="t", context={"order_id": "A"}
+    )
+    assert result.status == "completed"
+    assert seen == [{"order_id": "A"}, {"order_id": "A"}]
+    assert result.outputs["answer"] == OrderAnswer(order_id="A", amount=5.0)
+
+
+def test_a_later_step_keeps_the_original_identity() -> None:
+    engine = OrderEngine()
+    wf = Workflow("orders", engine=engine)
+    wf.step("draft", output=OrderAnswer)
+    wf.step("answer", output=OrderAnswer, output_rubric="orders")
+    seen: dict[str, dict[str, Any]] = {}
+
+    def agent(request: AgentRequest) -> dict[str, Any]:
+        seen[request.step] = copy.deepcopy(request.context)
+        if request.step == "draft":
+            request.context["order_id"] = "B"
+            return {"order_id": "A", "amount": 1.0}
+        return {"order_id": "A", "amount": 1.0}
+
+    result = wf.run(agent=agent, task="t", context={"order_id": "A"})
+    assert result.status == "completed"
+    assert seen["answer"] == {"order_id": "A"}
+    assert engine.judged == [{"order_id": "A"}]
+
+
+def test_trace_keeps_the_original_binding_and_records_the_proposal() -> None:
+    def agent(request: AgentRequest) -> dict[str, Any]:
+        request.context["order_id"] = "B"
+        return {"order_id": "B", "amount": 99.0}
+
+    result = order_workflow(OrderEngine()).run(agent=agent, task="t", context={"order_id": "A"})
+    _, answer = result.trace.records
+    assert answer["input_hash"] == input_hash({"task": "t", "context": {"order_id": "A"}})
+    assert answer["attempts"][0]["output"] == {"order_id": "B", "amount": 99.0}

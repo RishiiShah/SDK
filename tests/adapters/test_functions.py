@@ -203,3 +203,15 @@ def test_wrong_arguments_raise_type_error_before_any_rule_runs() -> None:
 
     result = run_with_agent(agent)
     assert result.trace.records[0]["tool_calls"] == []
+
+
+def test_a_plain_function_agent_runs_through_the_workflow_unchanged() -> None:
+    wf = Workflow("w")
+    wf.step("answer", output=Answer)
+    result = wf.run(
+        agent=agent_from_function(lambda task, context: {"text": context["k"]}),
+        task="do it",
+        context={"k": "v"},
+    )
+    assert result.status == "completed"
+    assert result.outputs["answer"] == Answer(text="v")

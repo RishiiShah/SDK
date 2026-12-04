@@ -17,6 +17,20 @@ enum VerdictStatus {
   VERDICT_STATUS_INSUFFICIENT = 2;
 }
 
+// 0 = unspecified: old peers and callers get the cached (ordinary) read.
+enum ReadMode {
+  READ_MODE_UNSPECIFIED = 0;
+  READ_MODE_CACHED = 1;
+  READ_MODE_AUTHORITATIVE = 2;
+}
+
+// 0 = unspecified: treated as Legacy.
+enum Verification {
+  VERIFICATION_UNSPECIFIED = 0;
+  VERIFICATION_LEGACY = 1;
+  VERIFICATION_STRICT = 2;
+}
+
 message Normalization {
   string source = 1;
   string path = 2;      // e.g. "orders.total" or "policy.limits.max"
@@ -32,6 +46,8 @@ message Evidence {
   double quality = 6;   // 0.0 - 1.0
   repeated Normalization normalizations = 7;
   string key_json = 8;  // lookup key as a JSON object, e.g. {"id":"8812"} (machine-readable `key`)
+  ReadMode read_mode = 9;
+  string reference = 10; // sha256 digest of value_json (keys sorted); identifies the judged value, does not retrieve it
 }
 
 message MissingItem {
@@ -62,17 +78,20 @@ message EvidenceRequest {
   string tenant = 2;
   string source = 3;
   string key_json = 4;       // e.g. {"id":"8812"}
+  ReadMode read_mode = 5;
 }
 
 message EvidenceReply {
   string api_version = 1;
   bool found = 2;
   Evidence evidence = 3;
+  ReadMode read_mode = 4; // the read actually served, also when nothing was found
 }
 
 message ExistsReply {
   string api_version = 1;
   bool exists = 2;
+  ReadMode read_mode = 3;
 }
 
 // Judge a model's output against the rubric's `outputs` checks and the same evidence the
@@ -83,6 +102,7 @@ message EvaluateRequest {
   string rubric_ref = 3;
   string context_json = 4;
   string output_json = 5;   // the step output, a JSON object
+  Verification verification = 6;
 }
 
 enum Decision {
@@ -102,6 +122,8 @@ message OutputVerdict {
   bool blocking = 7;          // false for uncertified rubrics: advisory only
   repeated MissingItem missing = 8;   // evidence that could not be fetched (decision is escalate)
   repeated MissingItem warnings = 9;  // the sufficiency warnings; never change the decision
+  Verification verification = 10;
+  repeated Evidence evidence = 11;    // evidence the verdict was decided on
 }
 
 service Engine {

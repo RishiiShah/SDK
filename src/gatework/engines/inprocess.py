@@ -22,9 +22,13 @@ from gatework.evidence import (
     MissingItem,
     OutputVerdict,
     Provenance,
+    ReadMode,
     UnknownRubricError,
     UnknownSourceError,
+    UnsupportedCapabilityError,
     Verdict,
+    Verification,
+    value_digest,
 )
 
 _INSTALL_HINT = (
@@ -92,6 +96,9 @@ class InProcessEngine:
             lines.extend(f"      {_yaml_scalar(k)}: {_yaml_scalar(v)}" for k, v in req.key.items())
             if req.max_age_secs is not None:
                 lines.append(f"    max_age_secs: {req.max_age_secs}")
+            if req.fields is not None:
+                lines.append("    fields:")
+                lines.extend(f"      - {_yaml_scalar(f)}" for f in req.fields)
         rules = list(outputs)
         if rules:
             lines.append("outputs:")
@@ -124,17 +131,27 @@ class InProcessEngine:
         )
 
     def evaluate_output(
-        self, rubric_ref: str, context: dict[str, Any], output: dict[str, Any]
+        self,
+        rubric_ref: str,
+        context: dict[str, Any],
+        output: dict[str, Any],
+        *,
+        verification: Verification = "legacy",
     ) -> OutputVerdict:
         native_ref, version = self._aliases.get(rubric_ref, (rubric_ref, ""))
+        args = (native_ref, json.dumps(context), json.dumps(output), self._clock())
         try:
-            raw = json.loads(
-                self._native.evaluate(
-                    native_ref, json.dumps(context), json.dumps(output), self._clock()
-                )
-            )
+            if verification == "legacy":
+                raw = json.loads(self._native.evaluate(*args))
+            else:
+                # Older wheels lack the argument; TypeError maps to unsupported, no downgrade.
+                raw = json.loads(self._native.evaluate(*args, verification=verification))
         except self._errors.UnknownRubric as exc:
             raise UnknownRubricError(str(exc)) from exc
+        except TypeError as exc:
+            raise UnsupportedCapabilityError(
+                f"the installed gatework-engine does not support verification={verification!r}"
+            ) from exc
         return OutputVerdict(
             decision=raw["decision"],
             rubric_id=raw["rubric_id"],
@@ -144,6 +161,9 @@ class InProcessEngine:
             blocking=raw["blocking"],
             missing=tuple(MissingItem(m["source"], m["reason"]) for m in raw["missing"]),
             warnings=tuple(MissingItem(m["source"], m["reason"]) for m in raw.get("warnings", [])),
+            # The verdict's own field, not the request: an engine that ran legacy must say so.
+            verification=raw.get("verification", "legacy"),
+            evidence=tuple(_evidence(item, self._clock()) for item in raw.get("evidence", [])),
         )
 
     def get(self, source: str, **key: Any) -> dict[str, Any] | None:
@@ -152,6 +172,34 @@ class InProcessEngine:
         except self._errors.UnknownSource as exc:
             raise UnknownSourceError(str(exc)) from exc
         return None if found is None else dict(json.loads(found))
+
+    def read(self, source: str, key: dict[str, Any], *, mode: ReadMode) -> EvidenceItem | None:
+        native_read = getattr(self._native, "read", None)
+        if native_read is None:  # an older wheel: fail closed rather than serve cached reads
+            raise UnsupportedCapabilityError(
+                f"the installed gatework-engine cannot do mode={mode.value!r} reads"
+            )
+        try:
+            found = native_read(source, json.dumps(key), mode.value)
+        except self._errors.UnknownSource as exc:
+            raise UnknownSourceError(str(exc)) from exc
+        if found is None:
+            return None
+        e = json.loads(found)
+        served = ReadMode(e["read_mode"])
+        if served is not mode:
+            raise UnsupportedCapabilityError(f"asked for a {mode.value} read, got {served.value}")
+        return EvidenceItem(
+            source=e["source"],
+            key=dict(key),
+            value=e["value"],
+            provenance=Provenance(e["provenance"]),
+            freshness_secs=max(self._clock() - e["observed_at"], 0),
+            quality=e["quality"],
+            normalizations=tuple(f"{n['path']}: {n['description']}" for n in e["normalizations"]),
+            read_mode=served,
+            reference=value_digest(e["value"]),
+        )
 
     def exists(self, source: str, **key: Any) -> bool:
         try:
@@ -173,4 +221,6 @@ def _evidence(item: dict[str, Any], now: int) -> EvidenceItem:
         freshness_secs=max(now - e["observed_at"], 0),
         quality=e["quality"],
         normalizations=tuple(f"{n['path']}: {n['description']}" for n in e["normalizations"]),
+        read_mode=ReadMode(item.get("read_mode", "cached")),
+        reference=item.get("digest", ""),
     )

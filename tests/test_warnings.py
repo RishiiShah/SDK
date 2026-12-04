@@ -24,7 +24,12 @@ class WarningEngine:
         return Verdict("sufficient", "acct", "v1", blocking=True, warnings=(WARN,))
 
     def evaluate_output(
-        self, rubric_ref: str, context: dict[str, Any], output: dict[str, Any]
+        self,
+        rubric_ref: str,
+        context: dict[str, Any],
+        output: dict[str, Any],
+        *,
+        verification: str = "legacy",
     ) -> OutputVerdict:
         return OutputVerdict("pass", "acct", "v1", blocking=True, warnings=(WARN,))
 

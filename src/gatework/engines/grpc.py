@@ -22,15 +22,26 @@ from gatework.evidence import (
     MissingItem,
     OutputVerdict,
     Provenance,
+    ReadMode,
     UnknownRubricError,
     UnknownSourceError,
     UnsupportedApiVersionError,
+    UnsupportedCapabilityError,
     Verdict,
+    Verification,
 )
 
 API_VERSION = "1"
 
 _UNAVAILABLE = {grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED}
+_READ_MODES = {
+    ReadMode.CACHED: pb.READ_MODE_CACHED,
+    ReadMode.AUTHORITATIVE: pb.READ_MODE_AUTHORITATIVE,
+}
+_VERIFICATIONS: dict[Verification, Any] = {
+    "legacy": pb.VERIFICATION_LEGACY,
+    "strict": pb.VERIFICATION_STRICT,
+}
 
 
 class GrpcEngine:
@@ -65,7 +76,12 @@ class GrpcEngine:
         return _verdict_from_pb(reply)
 
     def evaluate_output(
-        self, rubric_ref: str, context: dict[str, Any], output: dict[str, Any]
+        self,
+        rubric_ref: str,
+        context: dict[str, Any],
+        output: dict[str, Any],
+        *,
+        verification: Verification = "legacy",
     ) -> OutputVerdict:
         request = pb.EvaluateRequest(
             api_version=self._api_version,
@@ -73,8 +89,11 @@ class GrpcEngine:
             rubric_ref=rubric_ref,
             context_json=json.dumps(context),
             output_json=json.dumps(output),
+            verification=_VERIFICATIONS[verification],
         )
         reply = self._call(self._stub.EvaluateOutput, request, not_found=UnknownRubricError)
+        if verification == "strict":
+            self._require_ack(reply.verification, pb.VERIFICATION_STRICT, "strict verification")
         decisions = {
             pb.DECISION_PASS: "pass",
             pb.DECISION_BLOCK: "block",
@@ -91,6 +110,8 @@ class GrpcEngine:
             blocking=reply.blocking,
             missing=tuple(MissingItem(m.source, m.reason) for m in reply.missing),
             warnings=tuple(MissingItem(m.source, m.reason) for m in reply.warnings),
+            verification=verification,
+            evidence=tuple(_evidence_from_pb(e) for e in reply.evidence),
         )
 
     def get(self, source: str, **key: Any) -> dict[str, Any] | None:
@@ -112,14 +133,49 @@ class GrpcEngine:
         )
         return bool(reply.exists)
 
+    def read(self, source: str, key: dict[str, Any], *, mode: ReadMode) -> EvidenceItem | None:
+        reply = self._call(
+            self._stub.GetEvidence,
+            self._evidence_request(source, key, mode),
+            not_found=UnknownSourceError,
+        )
+        if mode is ReadMode.AUTHORITATIVE:
+            # The reply acknowledges the read it served, so "not found" can be authoritative too.
+            # Engines from before that field put the ack on the evidence only; a not-found from
+            # them stays unconfirmed and fails closed.
+            acked = reply.read_mode or (reply.evidence.read_mode if reply.found else 0)
+            self._require_ack(acked, pb.READ_MODE_AUTHORITATIVE, "authoritative reads")
+        if not reply.found:
+            return None
+        item = _evidence_from_pb(reply.evidence)
+        if not isinstance(item.value, dict):
+            raise EngineError(f"evidence for {source} is not an object")
+        return item
+
     # --- internals ------------------------------------------------------------------
 
-    def _evidence_request(self, source: str, key: dict[str, Any]) -> Any:
+    def _evidence_request(
+        self, source: str, key: dict[str, Any], mode: ReadMode = ReadMode.CACHED
+    ) -> Any:
         return pb.EvidenceRequest(
             api_version=self._api_version,
             tenant=self._tenant,
             source=source,
             key_json=json.dumps(key),
+            read_mode=_READ_MODES[mode],
+        )
+
+    def _require_ack(self, acked: int, expected: int, what: str) -> None:
+        # 0 means the engine predates the field and ignored the request: fail closed.
+        if acked == expected:
+            return
+        if acked == 0:
+            raise UnsupportedCapabilityError(
+                f"engine at {self._target} does not support {what}; upgrade the engine"
+            )
+        # A wrong acknowledgment means the capability was not delivered: fail closed (escalate).
+        raise UnsupportedCapabilityError(
+            f"engine acknowledged {what} with {acked}, expected {expected}"
         )
 
     def _call(
@@ -152,6 +208,23 @@ def _provenance(value: int) -> Provenance:
     return Provenance.EXTRACTED if value == pb.PROVENANCE_EXTRACTED else Provenance.INFERRED
 
 
+def _evidence_from_pb(e: Any) -> EvidenceItem:
+    return EvidenceItem(
+        source=e.source,
+        key=json.loads(e.key_json) if e.key_json else {},
+        value=json.loads(e.value_json) if e.value_json else {},
+        provenance=_provenance(e.provenance),
+        freshness_secs=e.freshness_secs,
+        quality=e.quality,
+        normalizations=tuple(f"{n.path}: {n.description}" for n in e.normalizations),
+        # Unspecified means the engine did not confirm an authoritative read.
+        read_mode=ReadMode.AUTHORITATIVE
+        if e.read_mode == pb.READ_MODE_AUTHORITATIVE
+        else ReadMode.CACHED,
+        reference=e.reference,
+    )
+
+
 def _verdict_from_pb(reply: Any) -> Verdict:
     if reply.status == pb.VERDICT_STATUS_SUFFICIENT:
         status = "sufficient"
@@ -167,16 +240,5 @@ def _verdict_from_pb(reply: Any) -> Verdict:
         missing=tuple(MissingItem(m.source, m.reason) for m in reply.missing),
         warnings=tuple(MissingItem(m.source, m.reason) for m in reply.warnings),
         blocking=reply.blocking,
-        evidence=tuple(
-            EvidenceItem(
-                source=e.source,
-                key=json.loads(e.key_json) if e.key_json else {},
-                value=json.loads(e.value_json) if e.value_json else {},
-                provenance=_provenance(e.provenance),
-                freshness_secs=e.freshness_secs,
-                quality=e.quality,
-                normalizations=tuple(f"{n.path}: {n.description}" for n in e.normalizations),
-            )
-            for e in reply.evidence
-        ),
+        evidence=tuple(_evidence_from_pb(e) for e in reply.evidence),
     )

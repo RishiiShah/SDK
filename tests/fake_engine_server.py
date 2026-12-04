@@ -30,6 +30,9 @@ class FakeEngineServicer(pb_grpc.EngineServicer):
         self.override_verdict_status: Any = None
         self.override_provenance: Any = None
         self.override_warnings: list[Any] = []
+        # 0 simulates an engine that predates the field; another value forces a mismatch.
+        self.ack_read_mode: Any = None
+        self.ack_verification: Any = None
 
     def _check_version(self, request: Any, context: grpc.ServicerContext) -> None:
         if request.api_version != API_VERSION:
@@ -88,11 +91,13 @@ class FakeEngineServicer(pb_grpc.EngineServicer):
 
     def EvaluateOutput(self, request: Any, context: grpc.ServicerContext) -> Any:  # noqa: N802
         self._check_version(request, context)
+        strict = request.verification == pb.VERIFICATION_STRICT
         try:
             v = self.engine.evaluate_output(
                 request.rubric_ref,
                 json.loads(request.context_json or "{}"),
                 json.loads(request.output_json),
+                verification="strict" if strict else "legacy",
             )
         except UnknownRubricError as exc:
             context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
@@ -110,6 +115,9 @@ class FakeEngineServicer(pb_grpc.EngineServicer):
             rubric_version=v.rubric_version,
             blocking=v.blocking,
             missing=[pb.MissingItem(source=m.source, reason=m.reason) for m in v.missing],
+            verification=self.ack_verification
+            if self.ack_verification is not None
+            else request.verification,
         )
 
     def GetEvidence(self, request: Any, context: grpc.ServicerContext) -> Any:  # noqa: N802
@@ -119,16 +127,19 @@ class FakeEngineServicer(pb_grpc.EngineServicer):
             found = self.engine.get(request.source, **key)
         except UnknownSourceError as exc:
             context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+        ack = self.ack_read_mode if self.ack_read_mode is not None else request.read_mode
         if found is None:
-            return pb.EvidenceReply(api_version=API_VERSION, found=False)
+            return pb.EvidenceReply(api_version=API_VERSION, found=False, read_mode=ack)
         return pb.EvidenceReply(
             api_version=API_VERSION,
             found=True,
+            read_mode=ack,
             evidence=pb.Evidence(
                 source=request.source,
                 key_json=json.dumps(key),
                 value_json=json.dumps(found),
                 provenance=pb.PROVENANCE_EXTRACTED,
+                read_mode=ack,
             ),
         )
 

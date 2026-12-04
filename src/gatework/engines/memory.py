@@ -8,7 +8,7 @@ It is deterministic and makes no network or model calls.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from gatework.engines.mini_cel import ExpressionError, evaluate
@@ -16,9 +16,12 @@ from gatework.evidence import (
     EvidenceItem,
     MissingItem,
     OutputVerdict,
+    ReadMode,
     UnknownRubricError,
     UnknownSourceError,
     Verdict,
+    Verification,
+    value_digest,
 )
 
 __all__ = [
@@ -37,6 +40,9 @@ class Requirement:
     source: str
     key: dict[str, str]
     max_age_secs: int | None = None
+    #: Top-level record keys the rubric may read; key fields are always kept. ``None`` keeps the
+    #: whole record (legacy). Matching is literal: ``"address"`` keeps the whole subtree.
+    fields: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +99,20 @@ class InMemoryEngine:
     def exists(self, source: str, **key: Any) -> bool:
         return bool(self._match(source, key))
 
+    def read(self, source: str, key: dict[str, Any], *, mode: ReadMode) -> EvidenceItem | None:
+        # No cache in memory, so every mode reads the same records.
+        matches = self._match(source, key)
+        if not matches:
+            return None
+        return EvidenceItem(
+            source,
+            dict(key),
+            dict(matches[0]),
+            freshness_secs=self._sources[source].freshness_secs,
+            read_mode=mode,
+            reference=value_digest(matches[0]),
+        )
+
     def check_sufficiency(self, rubric_ref: str, context: dict[str, Any]) -> Verdict:
         rubric = self._rubrics.get(rubric_ref)
         if rubric is None:
@@ -133,7 +153,12 @@ class InMemoryEngine:
                 )
                 continue
 
-            found.append(EvidenceItem(req.source, key, dict(matches[0]), freshness_secs=age))
+            value = _project(matches[0], req)
+            found.append(
+                EvidenceItem(
+                    req.source, key, value, freshness_secs=age, reference=value_digest(value)
+                )
+            )
 
         return Verdict(
             status="insufficient" if missing else "sufficient",
@@ -145,15 +170,31 @@ class InMemoryEngine:
         )
 
     def evaluate_output(
-        self, rubric_ref: str, context: dict[str, Any], output: dict[str, Any]
+        self,
+        rubric_ref: str,
+        context: dict[str, Any],
+        output: dict[str, Any],
+        *,
+        verification: Verification = "legacy",
     ) -> OutputVerdict:
         verdict = self.check_sufficiency(rubric_ref, context)
         rubric = self._rubrics[rubric_ref]
+        # No cache here, so strict evidence is an authoritative read of the same records.
+        mode = ReadMode.AUTHORITATIVE if verification == "strict" else ReadMode.CACHED
         base = {
             "rubric_id": verdict.rubric_id,
             "rubric_version": verdict.rubric_version,
             "blocking": rubric.certified,
+            "verification": verification,
+            "evidence": tuple(replace(e, read_mode=mode) for e in verdict.evidence),
         }
+        if verification == "strict" and not (rubric.certified and rubric.outputs):
+            # Strict: a pass needs certified output checks; empty or uncertified checks stop here.
+            return OutputVerdict(
+                "escalate",
+                reason="strict verification needs a certified rubric with output checks",
+                **base,  # type: ignore[arg-type]
+            )
         if not rubric.outputs:
             return OutputVerdict("pass", **base)  # type: ignore[arg-type]
         if verdict.status == "insufficient":
@@ -181,6 +222,13 @@ class InMemoryEngine:
         if src is None:
             raise UnknownSourceError(f"source '{source}' not registered")
         return [r for r in src.records if all(r.get(k) == v for k, v in key.items())]
+
+
+def _project(record: dict[str, Any], req: Requirement) -> dict[str, Any]:
+    if req.fields is None:
+        return dict(record)
+    kept = set(req.fields) | set(req.key)
+    return {k: v for k, v in record.items() if k in kept}
 
 
 def _fmt(key: dict[str, Any]) -> str:

@@ -1,6 +1,7 @@
 # Open questions
 
-Questions we did not stop to ask. Each has the default we chose so work could continue.
+Questions we did not stop to ask.
+Each has the default we chose so work could continue.
 Root-level product questions live in `../docs/open-questions.md` (Project Alpha root).
 
 | # | Question | Default chosen | Date | Status |

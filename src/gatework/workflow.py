@@ -6,10 +6,12 @@ appends one record to the trace.
 
 from __future__ import annotations
 
+import copy
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -17,7 +19,11 @@ from pydantic import BaseModel
 from gatework.evidence import (
     EngineClient,
     EngineUnavailableError,
+    EvidenceItem,
+    ReadMode,
     RecordingEngine,
+    StrictEngineClient,
+    UnsupportedCapabilityError,
     Verdict,
 )
 from gatework.gate import Gate, GateDecision, ToolCallDecision
@@ -64,6 +70,29 @@ class Step:
     max_retries: int = 0
     on_insufficient: OnInsufficient = "escalate"
     next: Callable[[BaseModel | None], str | None] | None = None
+    protected: bool = False
+    commit: Callable[[Release], dict[str, Any] | None] | None = None
+
+
+@dataclass(frozen=True)
+class Release:
+    """What a protected step hands to its commit callback after the post-check passed.
+
+    ``operation_id`` (default ``"<run_id>:<step>"``) is the idempotency key for the write. It is
+    only stable across retries when the caller passes the same ``run_id``; a generated run id is
+    new on every run, so a retry without one is a new operation.
+    """
+
+    run_id: str
+    step: str
+    value: BaseModel
+    scope: Mapping[str, Any]
+    rubric_ref: str
+    operation_id: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.operation_id:
+            object.__setattr__(self, "operation_id", f"{self.run_id}:{self.step}")
 
 
 @dataclass
@@ -73,6 +102,12 @@ class RunResult:
     outputs: dict[str, BaseModel] = field(default_factory=dict)
     reason: str | None = None
     trace: Trace = field(default_factory=Trace)
+    released: dict[str, Release] = field(default_factory=dict)
+
+
+def _is_pinned(ref: str) -> bool:
+    rubric_id, sep, version = ref.partition("@")
+    return bool(sep and rubric_id.strip() and version.strip())
 
 
 def _apply_output_check(
@@ -100,6 +135,19 @@ def _apply_output_check(
     return GateDecision(
         "escalate", f"retries exhausted: {reason}", decision.value, decision.rule_results
     )
+
+
+def _unaudited_evidence(evidence: Sequence[EvidenceItem]) -> str | None:
+    """Why a protected release cannot be audited, or None. An engine that does not report what the
+    post-check read, how it read it, or a digest of it cannot authorize a release."""
+    if not evidence:
+        return "the post-check reported no evidence"
+    for item in evidence:
+        if item.read_mode is not ReadMode.AUTHORITATIVE:
+            return f"post-check evidence from {item.source} was not read authoritatively"
+        if not item.reference:
+            return f"post-check evidence from {item.source} has no digest"
+    return None
 
 
 def _escalation_evidence(record: dict[str, Any]) -> list[Any]:
@@ -146,6 +194,8 @@ class Workflow:
         max_retries: int = 0,
         on_insufficient: OnInsufficient = "escalate",
         next: Callable[[BaseModel | None], str | None] | None = None,  # noqa: A002
+        protected: bool = False,
+        commit: Callable[[Release], dict[str, Any] | None] | None = None,
     ) -> None:
         if name in self._steps:
             raise ValueError(f"duplicate step name: {name}")
@@ -153,6 +203,10 @@ class Workflow:
             raise ValueError("max_retries must be >= 0")
         if output_rubric is not None and output is None:
             raise ValueError("output_rubric needs an output contract to judge")
+        if commit is not None and not protected:
+            raise ValueError("commit needs protected=True")
+        if protected:
+            self._check_protected(name, output, sufficiency, output_rubric)
         previous = list(self._steps)[-1] if self._steps else None
         self._steps[name] = Step(
             name,
@@ -164,9 +218,30 @@ class Workflow:
             max_retries,
             on_insufficient,
             next,
+            protected,
+            commit,
         )
         if previous is not None:
             self._allowed.setdefault(previous, set()).add(name)
+
+    def _check_protected(
+        self,
+        name: str,
+        output: type[BaseModel] | None,
+        sufficiency: str | None,
+        output_rubric: str | None,
+    ) -> None:
+        if sufficiency is None or output_rubric is None or output is None:
+            raise ValueError(f"protected step {name!r} needs sufficiency, output_rubric and output")
+        for ref in (sufficiency, output_rubric):
+            if not _is_pinned(ref):
+                raise ValueError(f"protected step {name!r}: {ref!r} must be pinned as id@version")
+        if self._warn_mode:
+            raise ValueError(f"protected step {name!r} cannot run in warn mode")
+        if not isinstance(self._engine, StrictEngineClient):
+            raise ValueError(
+                f"protected step {name!r} needs an engine with strict reads and checks"
+            )
 
     def allow(self, source: str, target: str) -> None:
         """Declare an extra allowed transition."""
@@ -195,12 +270,19 @@ class Workflow:
                 "a step declares sufficiency or output_rubric but the workflow has no engine"
             )
 
-        ctx = dict(context or {})
+        # Authoritative scope: agent edits to request.context must not reach checks or trace.
+        ctx = copy.deepcopy(context or {})
         result = RunResult(
-            run_id=run_id or f"r_{uuid.uuid4().hex[:8]}", status="completed", trace=trace or Trace()
+            run_id=run_id or f"r_{uuid.uuid4().hex}", status="completed", trace=trace or Trace()
         )
         recorder = RecordingEngine(self._engine) if self._engine is not None else None
         gate = Gate(recorder, warn_mode=self._warn_mode)
+        strict = (
+            RecordingEngine(self._engine, read_mode=ReadMode.AUTHORITATIVE)
+            if self._engine is not None
+            else None
+        )
+        strict_gate = Gate(strict)
 
         current: str | None = next(iter(self._steps))
         visits = 0
@@ -209,7 +291,9 @@ class Workflow:
             if visits > _MAX_STEP_VISITS:
                 raise TransitionError(f"more than {_MAX_STEP_VISITS} step visits; loop?")
             step = self._steps[current]
-            record, terminal, value = self._run_step(step, agent, task, ctx, result, gate, recorder)
+            record, terminal, value = self._run_step(
+                step, agent, task, ctx, result, gate, recorder, strict_gate, strict
+            )
             if value is not None:
                 result.outputs[step.name] = value
             if terminal is not None:
@@ -254,6 +338,8 @@ class Workflow:
         result: RunResult,
         gate: Gate,
         recorder: RecordingEngine | None,
+        strict_gate: Gate,
+        strict: RecordingEngine | None,
     ) -> tuple[dict[str, Any], str | None, BaseModel | None]:
         """Run one step. Returns (trace record, terminal outcome or None, validated output)."""
         started = self._clock()
@@ -324,6 +410,8 @@ class Workflow:
         if step.output is None:
             return finish(None, None)
 
+        # Protected attempts judge against authoritative reads; everything else keeps the cache.
+        post_gate, post_recorder = (strict_gate, strict) if step.protected else (gate, recorder)
         feedback: str | None = None
         value: BaseModel | None = None
         attempt = 0
@@ -348,9 +436,10 @@ class Workflow:
                     _esc.append(decision.reason)
                 return decision
 
-            raw = agent(
-                AgentRequest(step.name, task, ctx, attempt, feedback, verdict, check_tool_call)
+            request = AgentRequest(
+                step.name, task, copy.deepcopy(ctx), attempt, feedback, verdict, check_tool_call
             )
+            raw = agent(request)
             if tool_escalation:
                 record["attempts"].append(
                     {
@@ -364,23 +453,34 @@ class Workflow:
                     }
                 )
                 return finish("escalate", tool_escalation[0])
-            if recorder is not None:
-                recorder.reset()
-            decision: GateDecision = gate.evaluate(
-                step.output, raw, step.rules, attempt=attempt, max_retries=step.max_retries
-            )
+            if post_recorder is not None:
+                post_recorder.reset()
+            try:
+                decision = post_gate.evaluate(
+                    step.output, raw, step.rules, attempt=attempt, max_retries=step.max_retries
+                )
+            except UnsupportedCapabilityError as exc:
+                decision = GateDecision("escalate", f"unsupported capability: {exc}")
             output_check: dict[str, Any] | None = None
             if (
                 step.output_rubric is not None
                 and decision.action == "allow"
                 and not decision.would_block
             ):
-                assert recorder is not None  # checked in run()
+                assert post_recorder is not None  # checked in run()
                 try:
-                    judged = recorder.evaluate_output(
+                    judged = post_recorder.evaluate_output(
                         step.output_rubric,
                         ctx,
                         decision.value.model_dump(mode="json"),  # type: ignore[union-attr]
+                        verification="strict" if step.protected else "legacy",
+                    )
+                except UnsupportedCapabilityError as exc:
+                    decision = GateDecision(
+                        "escalate",
+                        f"unsupported capability: {exc}",
+                        decision.value,
+                        decision.rule_results,
                     )
                 except EngineUnavailableError as exc:
                     decision = GateDecision(
@@ -399,15 +499,51 @@ class Workflow:
                     }
                     if judged.warnings:
                         output_check["warnings"] = [str(m) for m in judged.warnings]
+                    if step.protected:  # legacy traces keep their exact shape
+                        output_check.update(
+                            verification=judged.verification,
+                            evidence=[e.to_trace(audit=True) for e in judged.evidence],
+                            missing=[str(m) for m in judged.missing],
+                        )
                     decision = _apply_output_check(
                         decision,
                         judged.decision,
                         judged.reason,
-                        judged.blocking,
+                        judged.blocking or step.protected,
                         warn=self._warn_mode,
                         attempt=attempt,
                         max_retries=step.max_retries,
                     )
+                    if step.protected and judged.verification != "strict":
+                        decision = GateDecision(
+                            "escalate",
+                            f"unsupported capability: verification {judged.verification!r}",
+                            decision.value,
+                            decision.rule_results,
+                        )
+                    elif (
+                        step.protected
+                        and verdict is not None
+                        and step.sufficiency == step.output_rubric
+                        and judged.rubric_ref != verdict.rubric_ref
+                    ):
+                        # Same label, different content: the policy changed during the run.
+                        decision = GateDecision(
+                            "escalate",
+                            f"policy changed during the run: pre-check {verdict.rubric_ref}, "
+                            f"post-check {judged.rubric_ref}",
+                            decision.value,
+                            decision.rule_results,
+                        )
+                    elif step.protected and decision.action == "allow":
+                        gap = _unaudited_evidence(judged.evidence)
+                        if gap is not None:
+                            decision = GateDecision(
+                                "escalate",
+                                f"unsupported capability: {gap}",
+                                decision.value,
+                                decision.rule_results,
+                            )
             record["attempts"].append(
                 {
                     "attempt": attempt,
@@ -424,10 +560,37 @@ class Workflow:
                         }
                         for r in decision.rule_results
                     ],
-                    "evidence_reads": list(recorder.reads) if recorder is not None else [],
+                    "evidence_reads": list(post_recorder.reads)
+                    if post_recorder is not None
+                    else [],
                     **({"output_check": output_check} if output_check is not None else {}),
                 }
             )
+            if step.protected and decision.action == "allow":
+                assert decision.value is not None and step.output_rubric is not None
+                release = Release(
+                    result.run_id,
+                    step.name,
+                    decision.value,
+                    # Deep copy: a commit callback must not reach the scope later steps check.
+                    MappingProxyType(copy.deepcopy(ctx)),
+                    step.output_rubric,
+                )
+                if step.commit is not None:
+                    # Never retried: a commit that raised may already have changed state.
+                    try:
+                        receipt = step.commit(release)
+                    except Exception as exc:
+                        record["attempts"][-1]["execution"] = {
+                            "status": "failed",
+                            "error": f"{type(exc).__name__}: {exc}",
+                        }
+                        return finish("escalate", f"commit failed: {exc}")
+                    record["attempts"][-1]["execution"] = {
+                        "status": "committed",
+                        "receipt": receipt,
+                    }
+                result.released[step.name] = release
             if decision.action == "retry":
                 feedback = decision.reason
                 attempt += 1

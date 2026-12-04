@@ -97,3 +97,15 @@ def test_models_dataclasses_enums_and_sets_serialise_deterministically() -> None
     trace = Trace()
     trace.append({"m": M(x=1), "d": D(y=2), "e": Color.RED, "s": {"b", "a"}})
     assert trace.records[0] == {"m": {"x": 1}, "d": {"y": 2}, "e": "red", "s": ["a", "b"]}
+
+
+def test_evidence_snapshot_survives_later_record_mutation() -> None:
+    from gatework.evidence import EvidenceItem
+
+    value: dict[str, Any] = {"id": "sample", "readings": [13]}
+    key = {"id": "sample"}
+    record = EvidenceItem(source="lab.samples", key=key, value=value).to_trace()
+    value["readings"].append(99)
+    key["id"] = "another"
+    assert record["value"] == {"id": "sample", "readings": [13]}
+    assert record["key"] == {"id": "sample"}
