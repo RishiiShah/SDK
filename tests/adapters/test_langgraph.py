@@ -169,3 +169,62 @@ def test_custom_state_keys_for_the_gate_node() -> None:
     update = node({"q": "t", "ctx": {"order_id": "8812"}})
     assert set(update) == {"out"}
     assert update["out"]["status"] == "completed"
+
+
+def test_real_graph_receives_verdict_evidence_when_declared_in_state() -> None:
+    class VerdictState(TypedDict, total=False):
+        task: str
+        context: dict[str, Any]
+        step: str
+        verdict: Any
+        output: dict[str, Any]
+
+    class EvidenceAnswer(BaseModel):
+        source: str
+        order_id: str
+        limit: float
+
+    def respond(state: VerdictState) -> VerdictState:
+        ev = state["verdict"].evidence[0]
+        return {
+            "output": {
+                "source": ev.source,
+                "order_id": ev.value["id"],
+                "limit": ev.value["limit"],
+            }
+        }
+
+    graph = StateGraph(VerdictState)
+    graph.add_node("respond", respond)
+    graph.add_edge(START, "respond")
+    graph.add_edge("respond", END)
+
+    wf = Workflow("refunds", engine=engine())
+    wf.step("answer", sufficiency="r@v1", output=EvidenceAnswer)
+    result = wf.run(
+        agent=agent_from_runnable(graph.compile()),
+        task="refund 8812",
+        context={"order_id": "8812"},
+    )
+
+    assert result.status == "completed"
+    assert result.outputs["answer"] == EvidenceAnswer(
+        source="postgres.orders", order_id="8812", limit=100
+    )
+
+
+def test_real_graph_without_step_or_verdict_in_state_still_runs() -> None:
+    seen: list[AgentState] = []
+    wf = Workflow("refunds", engine=engine())
+    wf.step("answer", sufficiency="r@v1", output=Answer, rules=[exists])
+
+    result = wf.run(
+        agent=agent_from_runnable(answering_graph(["8812"], seen)),
+        task="refund 8812",
+        context={"order_id": "8812"},
+    )
+
+    assert result.status == "completed"
+    assert result.outputs["answer"] == Answer(order_id="8812", amount=10.0)
+    assert "verdict" not in seen[0]
+    assert "step" not in seen[0]

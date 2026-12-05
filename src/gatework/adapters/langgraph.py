@@ -19,13 +19,24 @@ def agent_from_runnable(
     context_key: str = "context",
     feedback_key: str = "feedback",
     attempt_key: str = "attempt",
+    step_key: str = "step",
+    verdict_key: str = "verdict",
     output_key: str = "output",
 ) -> Agent:
     """Use a compiled LangGraph graph (anything with ``.invoke``) as a workflow agent.
 
-    Each attempt invokes the graph with ``{task, context, feedback, attempt}`` and the step's
-    output is ``result[output_key]``. ``feedback`` carries the reason the previous attempt was
-    rejected, so the graph can correct itself on retry.
+    Each attempt invokes the graph with ``{task, context, feedback, attempt, step, verdict}`` and
+    the step's output is ``result[output_key]``. ``feedback`` carries the reason the previous
+    attempt was rejected, so the graph can correct itself on retry, and ``verdict`` holds the
+    sufficiency check result (including its evidence records) when the step declares
+    ``sufficiency=``.
+
+    LangGraph silently drops state keys that are not declared on the graph's ``TypedDict``
+    schema, so a graph receives ``step`` and ``verdict`` only when its state schema declares them::
+
+        class AgentState(TypedDict, total=False):
+            step: str
+            verdict: Any
     """
 
     def agent(request: AgentRequest) -> Any:
@@ -35,6 +46,8 @@ def agent_from_runnable(
                 context_key: request.context,
                 feedback_key: request.feedback,
                 attempt_key: request.attempt,
+                step_key: request.step,
+                verdict_key: request.verdict,
             }
         )
         if output_key not in result:
@@ -51,8 +64,9 @@ class GateNode:
     """A LangGraph node that runs a whole gated :class:`~gatework.Workflow`.
 
     Reads ``task`` (and optional ``context``) from graph state and writes a summary under
-    ``result_key``: ``{run_id, status, reason, outputs}``. Branch on ``status`` with a
-    conditional edge to route escalations to a human.
+    ``result_key``: ``{run_id, status, reason, outputs, trace}``. ``trace`` holds the per-step
+    records written by ``trace.save`` (sufficiency, missing, evidence, and attempts). Branch on
+    ``status`` with a conditional edge to route escalations to a human.
     """
 
     def __init__(
@@ -87,5 +101,6 @@ class GateNode:
                 "outputs": {
                     name: out.model_dump(mode="json") for name, out in result.outputs.items()
                 },
+                "trace": result.trace.records,
             }
         }
