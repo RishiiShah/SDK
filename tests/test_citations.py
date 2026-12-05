@@ -102,6 +102,17 @@ def test_typed_numbers_outside_placeholders_are_uncited() -> None:
     assert result.problems == ("uncited fact '14'",)
 
 
+def test_values_the_caller_supplied_are_not_uncited() -> None:
+    result = check_citations("Order 8812 totals {E1.total}.", bundle(), known=CTX.values())
+    assert result.ok, result.problems
+
+
+def test_cited_step_accepts_the_context_identifier() -> None:
+    result = workflow().run(lambda r: {"answer": "Order 8812: {E1.status}."}, "t", context=CTX)
+    assert result.status == "completed"
+    assert result.outputs["answer"].answer == "Order 8812: shipped."  # type: ignore[attr-defined]
+
+
 def test_unknown_record_and_field_are_problems_and_left_visible() -> None:
     result = check_citations("{E9.total} and {E1.discount}", bundle())
     assert result.text == "{E9.total} and {E1.discount}"

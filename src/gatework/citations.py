@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,10 +26,9 @@ _DIGIT_TOKEN = re.compile(r"\S*\d\S*")
 _EDGE_PUNCTUATION = ".,;:!?()[]\"'"
 
 
-def _uncited(text: str) -> list[str]:
-    return [
-        f"uncited fact {token.strip(_EDGE_PUNCTUATION)!r}" for token in _DIGIT_TOKEN.findall(text)
-    ]
+def _uncited(text: str, known: frozenset[str]) -> list[str]:
+    tokens = (token.strip(_EDGE_PUNCTUATION) for token in _DIGIT_TOKEN.findall(text))
+    return [f"uncited fact {token!r}" for token in tokens if token not in known]
 
 
 @dataclass(frozen=True)
@@ -61,8 +61,13 @@ def _show(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
 
 
-def check_citations(template: str, bundle: Bundle) -> CitationResult:
-    """Fill ``{E<n>.<field>}`` placeholders from ``bundle`` and report what cannot be trusted."""
+def check_citations(template: str, bundle: Bundle, known: Iterable[Any] = ()) -> CitationResult:
+    """Fill ``{E<n>.<field>}`` placeholders from ``bundle`` and report what cannot be trusted.
+
+    ``known`` holds values the caller supplied (the step context, such as the customer's order id).
+    Repeating one of them is not an invented fact, so those tokens are not flagged.
+    """
+    known_tokens = frozenset(_show(v) for v in known)
     citations: list[Citation] = []
     problems: list[str] = []
 
@@ -85,11 +90,11 @@ def check_citations(template: str, bundle: Bundle) -> CitationResult:
     last = 0
     for match in _PLACEHOLDER.finditer(template):
         literal = template[last : match.start()]
-        problems.extend(_uncited(literal))
+        problems.extend(_uncited(literal, known_tokens))
         pieces.append(literal)
         pieces.append(fill(match))
         last = match.end()
     tail = template[last:]
-    problems.extend(_uncited(tail))
+    problems.extend(_uncited(tail, known_tokens))
     pieces.append(tail)
     return CitationResult("".join(pieces), tuple(citations), tuple(problems))

@@ -510,7 +510,9 @@ class Workflow:
                 and decision.action == "allow"
                 and decision.value is not None
             ):
-                cited = check_citations(str(getattr(decision.value, step.cite)), bundle)
+                cited = check_citations(
+                    str(getattr(decision.value, step.cite)), bundle, known=ctx.values()
+                )
                 # The answer the caller gets carries the evidence values, never the agent's typing.
                 filled = decision.value.model_copy(update={step.cite: cited.text})
                 decision = GateDecision(
