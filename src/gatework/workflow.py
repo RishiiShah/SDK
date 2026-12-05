@@ -41,6 +41,15 @@ class TransitionError(Exception):
     """A step tried to move somewhere the workflow did not declare."""
 
 
+class ToolCallRefused(Exception):  # noqa: N818  (reads better at call sites than ...Error)
+    """A pre-call rule refused the tool call, so the tool did not run."""
+
+    def __init__(self, reason: str, action: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.action = action  # "block" or "escalate"
+
+
 @dataclass(frozen=True)
 class AgentRequest:
     step: str
@@ -160,6 +169,19 @@ def _escalation_evidence(record: dict[str, Any]) -> list[Any]:
             if result["outcome"] != "pass":
                 evidence.extend(result["evidence"])
     return evidence
+
+
+def _refusal_attempt(attempt: int, output: Any, action: str, reason: str) -> dict[str, Any]:
+    """Attempt entry for a step ended by a tool-call refusal. No output rule ran on it."""
+    return {
+        "attempt": attempt,
+        "output": output,
+        "action": action,
+        "reason": reason,
+        "would_block": False,
+        "rule_results": [],
+        "evidence_reads": [],
+    }
 
 
 class Workflow:
@@ -439,18 +461,17 @@ class Workflow:
             request = AgentRequest(
                 step.name, task, copy.deepcopy(ctx), attempt, feedback, verdict, check_tool_call
             )
-            raw = agent(request)
+            try:
+                raw = agent(request)
+            except ToolCallRefused as refused:
+                # No "blocked" status exists: a Block the step cannot retry ends as "escalate".
+                record["attempts"].append(
+                    _refusal_attempt(attempt, None, refused.action, refused.reason)
+                )
+                return finish("escalate", refused.reason)
             if tool_escalation:
                 record["attempts"].append(
-                    {
-                        "attempt": attempt,
-                        "output": raw,
-                        "action": "escalate",
-                        "reason": tool_escalation[0],
-                        "would_block": False,
-                        "rule_results": [],
-                        "evidence_reads": [],
-                    }
+                    _refusal_attempt(attempt, raw, "escalate", tool_escalation[0])
                 )
                 return finish("escalate", tool_escalation[0])
             if post_recorder is not None:

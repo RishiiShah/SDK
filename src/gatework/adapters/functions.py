@@ -9,6 +9,9 @@ from typing import Any
 
 from gatework.workflow import Agent, AgentRequest
 
+# Re-exported: callers catch ToolCallRefused from this module.
+from gatework.workflow import ToolCallRefused as ToolCallRefused
+
 _FIELDS = ("task", "context", "feedback", "attempt", "step", "verdict", "request")
 _NAMEABLE = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
 
@@ -55,15 +58,6 @@ def agent_from_function(fn: Callable[..., Any]) -> Agent:
         return fn(**kwargs)
 
     return agent
-
-
-class ToolCallRefused(Exception):  # noqa: N818  (reads better at call sites than ...Error)
-    """A pre-call rule refused the tool call, so the tool did not run."""
-
-    def __init__(self, reason: str, action: str) -> None:
-        super().__init__(reason)
-        self.reason = reason
-        self.action = action  # "block" or "escalate"
 
 
 def guard_tool(

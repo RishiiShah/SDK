@@ -3,7 +3,14 @@
 from gatework.queue import EscalationItem, EscalationQueue
 from gatework.rules import Block, Escalate, Rule, ToolCall, rule
 from gatework.trace import Trace, TraceExporter
-from gatework.workflow import AgentRequest, Release, RunResult, TransitionError, Workflow
+from gatework.workflow import (
+    AgentRequest,
+    Release,
+    RunResult,
+    ToolCallRefused,
+    TransitionError,
+    Workflow,
+)
 
 __version__ = "0.1.0"
 
@@ -17,6 +24,7 @@ __all__ = [
     "Rule",
     "RunResult",
     "ToolCall",
+    "ToolCallRefused",
     "Trace",
     "TraceExporter",
     "TransitionError",

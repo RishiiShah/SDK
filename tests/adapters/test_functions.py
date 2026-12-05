@@ -1,5 +1,6 @@
 """Plain-function adapter (Requirement 8.1): any callable becomes an agent; tools can be guarded."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -8,6 +9,7 @@ from pydantic import BaseModel
 from gatework import AgentRequest, Block, Escalate, Workflow, rule
 from gatework.adapters.functions import ToolCallRefused, agent_from_function, guard_tool
 from gatework.engines.memory import InMemoryEngine
+from gatework.queue import EscalationQueue
 
 
 class Answer(BaseModel):
@@ -215,3 +217,44 @@ def test_a_plain_function_agent_runs_through_the_workflow_unchanged() -> None:
     )
     assert result.status == "completed"
     assert result.outputs["answer"] == Answer(text="v")
+
+
+def test_an_escalating_refusal_the_agent_lets_escape_escalates_the_step(tmp_path: Path) -> None:
+    def delete_order(order_id: str) -> None:
+        raise AssertionError("must not run")
+
+    queue = EscalationQueue(tmp_path / "queue.jsonl")
+    wf = Workflow("w", engine=InMemoryEngine(), escalation_queue=queue)
+    wf.step("act", output=Answer, pre_rules=[no_big_refunds, no_deletes])
+    result = wf.run(agent=lambda req: guard_tool(req, delete_order)("1"), task="t")
+
+    assert result.status == "escalated"
+    assert result.reason == "needs a human"
+    assert len(result.trace.records) == 1
+    assert result.trace.records[0]["attempts"][-1]["action"] == "escalate"
+    assert result.trace.records[0]["attempts"][-1]["reason"] == "needs a human"
+    assert [item.reason for item in queue.items()] == ["needs a human"]
+
+
+def test_a_blocking_refusal_the_agent_lets_escape_ends_the_step_without_running_the_tool() -> None:
+    log: list[float] = []
+
+    def refund(order_id: str, amount: float) -> str:
+        log.append(amount)
+        return "refunded"
+
+    result = run_with_agent(lambda req: guard_tool(req, refund)("8812", amount=500))
+
+    assert result.status == "escalated"
+    assert result.reason == "limited to 100"
+    assert len(result.trace.records) == 1
+    assert result.trace.records[0]["attempts"][-1]["action"] == "block"
+    assert log == []
+
+
+def test_an_unrelated_agent_error_still_propagates() -> None:
+    def agent(req: AgentRequest) -> Any:
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        run_with_agent(agent)
