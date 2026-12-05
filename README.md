@@ -1,18 +1,24 @@
 # gatework
 
-Open-source SDK that wires a context engine and deterministic gates into AI agents.
+Open-source SDK that gives AI agents proper context first, then checks deterministically whether their answers used it.
 `gatework` is a placeholder name (see `docs/open-questions.md`).
 
 ## Use
 
 ```python
-from gatework import Workflow, rule, Block
+from gatework import Workflow
 from gatework.evidence import Engine
 
 engine = Engine(url="grpc://127.0.0.1:7400", tenant="demo")   # a running Gatework engine
-wf = Workflow("refund-bot", engine=engine)
-wf.step("lookup", sufficiency="refund-rubric")                 # engine checks evidence before the model acts
+wf = Workflow("support", engine=engine)
+wf.step("answer", output=Reply, sufficiency="order-rubric", cite="answer")
 ```
+
+The engine fetches the records the rubric names and checks they are sufficient before the model acts.
+The agent receives them as a numbered `bundle` (`bundle.render()` gives prompt text) and writes its reply with placeholders such as `{E1.total}`.
+The SDK fills in the real values and rejects any number, amount, date or ID the agent typed itself; the agent retries with the reason, then the step escalates.
+Facts written without digits are not detected (ADR 013).
+`examples/cited_answer.py` shows the whole loop.
 
 `examples/quickstart.py` runs the full flow against the engine from the `adapters-rubrics` quickstart.
 Without a running engine, `InMemoryEngine` runs the same workflows for tests, and `InProcessEngine` (compiled `gatework-engine` wheel, licensed separately) runs the real verdict logic locally.
