@@ -5,17 +5,23 @@
 
 ## Context
 
-All three external reviews conducted on 2026-12-05 found that protected writes (`Step.protected`, `Step.commit`, `Release`, `Requirement.fields`, and `examples/protected_refund.py`) were built beyond the PRD, while the core context-supply capability described in the PRD is still missing.
+Three external reviews (2026-12-05) found protected writes built beyond the PRD.
+Scope: `Step.protected`, `Step.commit`, `Release`, `Requirement.fields`, `examples/protected_refund.py`.
+Context supply, the PRD's core, was still missing.
 
 ## Decision
 
-Keep the existing protected-write code and its test suite as-is, and add no new features to protected writes until a design partner explicitly asks for them. Do not delete or alter existing protected-write code or tests during this pause.
+- Keep protected-write code and tests as they are.
+- No new protected-write features until a design partner asks.
+- Do not delete or change protected-write code or tests during the pause.
 
 ## Alternatives considered
 
-- Remove protected-write code and tests now: avoids carrying code beyond the current PRD scope, but discards already-verified safety guarantees and tests for `Step.protected`, `Step.commit`, `Release`, and `Requirement.fields` and risks breaking callers or examples that already reference them.
-- Continue expanding protected-write features now: adds further transactional and write-execution machinery without customer demand, pulling effort away from the PRD's core context-supply gap.
+- Remove the code now: discards verified safety tests; may break callers and examples.
+- Keep expanding: more write machinery without demand; pulls effort from context supply.
 
 ## Consequences
 
-Existing protected-write behavior and regression tests remain intact and supported without churn. Engineering focus can shift back to core PRD gaps such as context supply, while protected-write enhancements stay paused until a design partner provides concrete requirements.
+Protected-write behaviour and regression tests stay supported.
+Focus moves to context supply.
+Revisit when a design partner brings concrete requirements.

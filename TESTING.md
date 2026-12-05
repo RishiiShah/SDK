@@ -1,25 +1,34 @@
 # Testing
 
-## Gate
-- Setup once: `make setup` (venv + pip; no uv, ADR 002)
-- Before commit: `make check` = `proto-check`, `ruff format --check`, `ruff check`, `mypy`, `pytest`
-- 2026-12-05: 311 passed
-- Format: `make fmt`
+Run `make check` before every commit.
+It runs proto drift, `ruff format --check`, `ruff check`, `mypy` and `pytest`.
+Result on 2026-12-05: 311 passed.
 
-## Tests
-- Location: `tests/`; adapters in `tests/adapters/`
-- Shared engine contract: `tests/test_engine_contract.py` runs `memory`, `grpc`, `inprocess`
-- `inprocess` skips without `gatework_engine` wheel; build: `make wheel` in `../engine`
-- Real LangGraph tests skip without `langgraph` (dev extra)
-- gRPC tests bind `127.0.0.1`; sandbox denial = `EngineUnavailableError`, not a code bug
-- No network beyond engine: `tests/test_no_network.py`
-- Bundle/citations: `tests/test_citations.py`
+## Setup
+
+`make setup` creates `.venv` with pip (no uv; ADR 002).
+`make fmt` formats and fixes lint.
+
+## What skips and why
+
+`inprocess` engine tests skip without the `gatework_engine` wheel; build it with `make wheel` in `../engine`.
+Real LangGraph tests skip without `langgraph` (dev extra).
+gRPC tests bind `127.0.0.1`; a sandbox that blocks it shows `EngineUnavailableError`, not a code bug.
+
+## Where tests live
+
+All tests: `tests/`; framework adapters: `tests/adapters/`.
+`tests/test_engine_contract.py` runs one suite over the `memory`, `grpc` and `inprocess` engines.
+`tests/test_no_network.py` keeps the SDK off the network, except the engine.
+`tests/test_citations.py` covers the bundle and citation check.
 
 ## Examples
-- `python examples/refund_bot.py` -> `status=completed`; `... EU` -> `escalated`
-- `python examples/cited_answer.py`: bundle + citation loop, one rejected draft
+
+`python examples/refund_bot.py` prints `status=completed`; with `EU` it prints `status=escalated`.
+`python examples/cited_answer.py` shows one rejected draft, then a cited answer.
 
 ## Rules
-- `proto/` shared by `engine`; change only with user approval; regenerate `make proto`; never hand-edit `src/gatework/_proto/`
-- New behaviour: test first
-- Cross-repo end to end: `make e2e` in `../engine` or `../adapters-rubrics`
+
+`proto/` is shared with `engine`; change it only with approval, regenerate with `make proto`, never hand-edit `src/gatework/_proto/`.
+Write the test before the behaviour.
+End-to-end runs live in the private repos (`make e2e` in `../engine` or `../adapters-rubrics`).
