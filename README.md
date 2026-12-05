@@ -31,6 +31,8 @@ make setup   # venv + dev dependencies
 make check   # proto drift, lint, types, tests
 ```
 
+Test tiers, skips and rules: `TESTING.md`.
+
 The protobuf contract lives in `proto/`.
 Private repos (`engine`, `adapters-rubrics`) implement it.
 This repo never depends on them.
