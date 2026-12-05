@@ -67,6 +67,7 @@ def test_var_keyword_functions_receive_everything() -> None:
 
     assert agent_from_function(fn)(request()) == [
         "attempt",
+        "bundle",
         "context",
         "feedback",
         "request",

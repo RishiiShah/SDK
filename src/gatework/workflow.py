@@ -16,6 +16,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from gatework.bundle import Bundle
+from gatework.citations import CitationResult, check_citations
 from gatework.evidence import (
     EngineClient,
     EngineUnavailableError,
@@ -62,6 +64,8 @@ class AgentRequest:
     check_tool_call: Callable[[str, dict[str, Any]], ToolCallDecision] = field(
         default=lambda name, args: ToolCallDecision(True, "allow")
     )
+    #: The verdict's evidence, numbered for citation (``{E1.total}``); None without sufficiency.
+    bundle: Bundle | None = None
 
 
 Agent = Callable[[AgentRequest], Any]
@@ -81,6 +85,8 @@ class Step:
     next: Callable[[BaseModel | None], str | None] | None = None
     protected: bool = False
     commit: Callable[[Release], dict[str, Any] | None] | None = None
+    #: Output field holding free text whose facts must cite the bundle (see gatework.citations).
+    cite: str | None = None
 
 
 @dataclass(frozen=True)
@@ -218,6 +224,7 @@ class Workflow:
         next: Callable[[BaseModel | None], str | None] | None = None,  # noqa: A002
         protected: bool = False,
         commit: Callable[[Release], dict[str, Any] | None] | None = None,
+        cite: str | None = None,
     ) -> None:
         if name in self._steps:
             raise ValueError(f"duplicate step name: {name}")
@@ -227,6 +234,11 @@ class Workflow:
             raise ValueError("output_rubric needs an output contract to judge")
         if commit is not None and not protected:
             raise ValueError("commit needs protected=True")
+        if cite is not None:
+            if output is None or sufficiency is None:
+                raise ValueError("cite needs an output contract and sufficiency= for the evidence")
+            if cite not in output.model_fields:
+                raise ValueError(f"cite names {cite!r}, which {output.__name__} does not declare")
         if protected:
             self._check_protected(name, output, sufficiency, output_rubric)
         previous = list(self._steps)[-1] if self._steps else None
@@ -242,6 +254,7 @@ class Workflow:
             next,
             protected,
             commit,
+            cite,
         )
         if previous is not None:
             self._allowed.setdefault(previous, set()).add(name)
@@ -431,6 +444,7 @@ class Workflow:
 
         if step.output is None:
             return finish(None, None)
+        bundle = Bundle.from_verdict(verdict) if verdict is not None else None
 
         # Protected attempts judge against authoritative reads; everything else keeps the cache.
         post_gate, post_recorder = (strict_gate, strict) if step.protected else (gate, recorder)
@@ -459,7 +473,14 @@ class Workflow:
                 return decision
 
             request = AgentRequest(
-                step.name, task, copy.deepcopy(ctx), attempt, feedback, verdict, check_tool_call
+                step.name,
+                task,
+                copy.deepcopy(ctx),
+                attempt,
+                feedback,
+                verdict,
+                check_tool_call,
+                bundle,
             )
             try:
                 raw = agent(request)
@@ -482,6 +503,33 @@ class Workflow:
                 )
             except UnsupportedCapabilityError as exc:
                 decision = GateDecision("escalate", f"unsupported capability: {exc}")
+            cited: CitationResult | None = None
+            if (
+                step.cite is not None
+                and bundle is not None
+                and decision.action == "allow"
+                and decision.value is not None
+            ):
+                cited = check_citations(str(getattr(decision.value, step.cite)), bundle)
+                # The answer the caller gets carries the evidence values, never the agent's typing.
+                filled = decision.value.model_copy(update={step.cite: cited.text})
+                decision = GateDecision(
+                    decision.action,
+                    decision.reason,
+                    filled,
+                    decision.rule_results,
+                    decision.would_block,
+                )
+                if not cited.ok and not decision.would_block:
+                    decision = _apply_output_check(
+                        decision,
+                        "block",
+                        "citation check: " + "; ".join(cited.problems),
+                        True,
+                        warn=self._warn_mode,
+                        attempt=attempt,
+                        max_retries=step.max_retries,
+                    )
             output_check: dict[str, Any] | None = None
             if (
                 step.output_rubric is not None
@@ -585,6 +633,7 @@ class Workflow:
                     if post_recorder is not None
                     else [],
                     **({"output_check": output_check} if output_check is not None else {}),
+                    **({"citations": cited.to_trace()} if cited is not None else {}),
                 }
             )
             if step.protected and decision.action == "allow":

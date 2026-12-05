@@ -12,13 +12,14 @@ from gatework.workflow import Agent, AgentRequest
 # Re-exported: callers catch ToolCallRefused from this module.
 from gatework.workflow import ToolCallRefused as ToolCallRefused
 
-_FIELDS = ("task", "context", "feedback", "attempt", "step", "verdict", "request")
+_FIELDS = ("task", "context", "feedback", "attempt", "step", "verdict", "bundle", "request")
 _NAMEABLE = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
 
 
 def agent_from_function(fn: Callable[..., Any]) -> Agent:
     """Wrap ``fn`` as an agent. It receives only the fields it names, chosen from
-    ``task, context, feedback, attempt, step, verdict, request`` (``**kwargs`` gets all of them).
+    ``task, context, feedback, attempt, step, verdict, bundle, request`` (``**kwargs`` gets all
+    of them).
 
     Mistakes surface here, when you wire the workflow, not in the middle of a run.
     """
@@ -52,6 +53,7 @@ def agent_from_function(fn: Callable[..., Any]) -> Agent:
             "attempt": request.attempt,
             "step": request.step,
             "verdict": request.verdict,
+            "bundle": request.bundle,
             "request": request,
         }
         kwargs = values if takes_everything else {k: v for k, v in values.items() if k in accepted}

@@ -21,22 +21,26 @@ def agent_from_runnable(
     attempt_key: str = "attempt",
     step_key: str = "step",
     verdict_key: str = "verdict",
+    bundle_key: str = "bundle",
     output_key: str = "output",
 ) -> Agent:
     """Use a compiled LangGraph graph (anything with ``.invoke``) as a workflow agent.
 
-    Each attempt invokes the graph with ``{task, context, feedback, attempt, step, verdict}`` and
-    the step's output is ``result[output_key]``. ``feedback`` carries the reason the previous
-    attempt was rejected, so the graph can correct itself on retry, and ``verdict`` holds the
-    sufficiency check result (including its evidence records) when the step declares
-    ``sufficiency=``.
+    Each attempt invokes the graph with
+    ``{task, context, feedback, attempt, step, verdict, bundle}`` and the step's output is
+    ``result[output_key]``. ``feedback`` carries the reason the previous attempt was rejected, so
+    the graph can correct itself on retry, and ``verdict`` holds the sufficiency check result
+    (including its evidence records) when the step declares ``sufficiency=``. ``bundle`` is the
+    same evidence numbered for citation (see :mod:`gatework.citations`).
 
     LangGraph silently drops state keys that are not declared on the graph's ``TypedDict``
-    schema, so a graph receives ``step`` and ``verdict`` only when its state schema declares them::
+    schema, so a graph receives ``step``, ``verdict`` and ``bundle`` only when its state schema
+    declares them::
 
         class AgentState(TypedDict, total=False):
             step: str
             verdict: Any
+            bundle: Any
     """
 
     def agent(request: AgentRequest) -> Any:
@@ -48,6 +52,7 @@ def agent_from_runnable(
                 attempt_key: request.attempt,
                 step_key: request.step,
                 verdict_key: request.verdict,
+                bundle_key: request.bundle,
             }
         )
         if output_key not in result:
