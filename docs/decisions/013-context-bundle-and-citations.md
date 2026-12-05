@@ -28,7 +28,7 @@ Output checks covered only typed fields a rubric names; free-text replies went u
 
 - Facts without digits (carrier name, weekday, status word) are not detected when uncited; a test pins this.
 - The check verifies a value's source, not its meaning.
-- Smoke run 2026-12-05: 5 of 30 cited replies stated the ship date as the arrival date (`adapters-rubrics/docs/llm-benchmark.md`).
+- Smoke run 2026-12-05: 5 of 30 cited replies stated the ship date as the arrival date, per the LLM benchmark in the private `adapters-rubrics` repo.
 - The check runs in the public SDK, so its method is visible; the private engine still decides what is fetched and whether it is sufficient.
 - `cite=` needs `sufficiency=` on the same step.
 - Deferred until design-partner data: fuzzy identifier matching, per-lookup `required`/`helpful` roles.

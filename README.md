@@ -32,10 +32,16 @@ make check   # proto drift, lint, types, tests
 ```
 
 Test tiers, skips and rules: `TESTING.md`.
+Cross-domain workflow acceptance runs with `make generality-check` in the sibling `adapters-rubrics` repository.
 
 The protobuf contract lives in `proto/`.
 Private repos (`engine`, `adapters-rubrics`) implement it.
 This repo never depends on them.
+
+## Traces
+
+Evidence traces include copied evidence values so later database mutations cannot change the recorded decision inputs.
+Trace files therefore contain source data; apply the application's data-access and retention policy.
 
 ## Docs
 
@@ -48,7 +54,3 @@ This repo never depends on them.
 Apache License 2.0.
 See `LICENSE`.
 The engine and rubric repos are separate and proprietary.
-
-Evidence traces include copied evidence values so later database mutations cannot change the recorded decision inputs.
-Trace files therefore contain source data; apply the application's data-access and retention policy.
-Cross-domain workflow acceptance runs with `make generality-check` in the sibling `adapters-rubrics` repository.

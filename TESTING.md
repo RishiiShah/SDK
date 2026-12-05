@@ -11,7 +11,7 @@ Result on 2026-12-05: 311 passed.
 
 ## What skips and why
 
-`inprocess` engine tests skip without the `gatework_engine` wheel; build it with `make wheel` in `../engine`.
+`inprocess` engine tests skip without the `gatework_engine` wheel; build it with `make wheel` in the private `engine` repo.
 Real LangGraph tests skip without `langgraph` (dev extra).
 gRPC tests bind `127.0.0.1`; a sandbox that blocks it shows `EngineUnavailableError`, not a code bug.
 
@@ -31,4 +31,4 @@ All tests: `tests/`; framework adapters: `tests/adapters/`.
 
 `proto/` is shared with `engine`; change it only with approval, regenerate with `make proto`, never hand-edit `src/gatework/_proto/`.
 Write the test before the behaviour.
-End-to-end runs live in the private repos (`make e2e` in `../engine` or `../adapters-rubrics`).
+End-to-end runs live in the private repos (`make e2e` in the `engine` or `adapters-rubrics` repo).

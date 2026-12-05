@@ -20,4 +20,4 @@ Declare `requires-python >= 3.10`, configure ruff/mypy for 3.10 targets, avoid n
 
 We only test locally on one version.
 Add a CI matrix (3.10 to latest) when a CI service is chosen.
-Logged in open questions.
+Logged as G1 in `docs/open-questions.md`.

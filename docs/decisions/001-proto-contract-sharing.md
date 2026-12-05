@@ -11,7 +11,7 @@ Three repos are built in parallel, so contracts change often.
 
 ## Decision
 
-Private repos reference `../gatework/proto` by relative path during development.
+Private repos reference this repo's `proto/` by relative path during development.
 Move to pinned git or registry dependencies once the contract settles.
 
 ## Alternatives considered

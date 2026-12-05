@@ -12,7 +12,7 @@ The SDK is public and must not depend on the private Rust engine, so its tests c
 
 - `tests/test_engine_contract.py` runs the same assertions against `InMemoryEngine` and `GrpcEngine`.
 - `GrpcEngine` talks over a real gRPC channel to `tests/fake_engine_server.py`, a Python servicer backed by `InMemoryEngine`.
-- The real Rust engine is checked by `engine/tests/e2e/refund_bot_e2e.py`, which runs the SDK's refund-bot against `engine serve` (private repo depends on public SDK, the allowed direction).
+- The real Rust engine is checked by `refund_bot_e2e.py` in the private `engine` repo, which runs the SDK's refund-bot against `engine serve` (private repo depends on public SDK, the allowed direction).
 - Unknown sources raise `UnknownSourceError` in both engines.
 - A rubric that references an unregistered source reports `source unavailable` as a missing item.
 - Client safety defaults: unreachable engine raises `EngineUnavailableError`; unspecified verdict status raises `EngineError`; unspecified provenance maps to `inferred`.
