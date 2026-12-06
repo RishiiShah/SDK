@@ -16,7 +16,7 @@ The core SDK must not depend on any agent framework, and telemetry must never en
 - Neither module imports its framework.
 - **Escalation queue:** an append-only JSONL file written when a run ends `escalated` (rule escalation, retries exhausted, insufficient evidence, tool escalation, engine unavailable).
 - Items carry run, workflow, step, reason, evidence (missing items or the evidence cited by the escalating rule) and a UTC timestamp.
-- Abstained, completed and warn-mode runs queue nothing.
+- Completed and warn-mode runs queue nothing (abstain was removed on 2026-12-06).
 - Resolution is out of scope.
 - **Telemetry:** `Trace(exporters=[...])`.
 - The JSONL write happens first; exporter exceptions are contained, collected in `trace.export_errors`, and surfaced as `RuntimeWarning`.

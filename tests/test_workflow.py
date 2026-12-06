@@ -11,7 +11,6 @@ from gatework import AgentRequest, Block, Escalate, Workflow, rule
 from gatework.engines.memory import InMemoryEngine, Requirement
 from gatework.evidence import EngineUnavailableError, OutputVerdict, UnknownRubricError, Verdict
 from gatework.trace import input_hash
-from gatework.workflow import TransitionError
 
 
 class RefundAnswer(BaseModel):
@@ -91,7 +90,7 @@ def test_happy_path_completes_and_traces_each_step() -> None:
     ]
 
 
-def test_insufficient_context_abstains_before_the_model_acts() -> None:
+def test_insufficient_context_escalates_before_the_model_acts() -> None:
     agent = ScriptedAgent(GOOD)
     result = build(make_engine()).run(agent=agent, task="refund 8812", context=CTX_EU)
 
@@ -104,14 +103,6 @@ def test_insufficient_context_abstains_before_the_model_acts() -> None:
     assert line["next"] == "escalate"
     assert result.reason is not None
     assert "mongo.policies" in result.reason
-
-
-def test_on_insufficient_abstain_ends_run_as_abstained() -> None:
-    wf = Workflow("w", engine=make_engine())
-    wf.step("lookup", sufficiency="refund-rubric@v3", on_insufficient="abstain")
-    result = wf.run(agent=ScriptedAgent(), task="t", context=CTX_EU)
-    assert result.status == "abstained"
-    assert result.trace.records[0]["next"] == "abstain"
 
 
 def test_advisory_verdict_from_uncertified_rubric_does_not_stop_the_run() -> None:
@@ -229,45 +220,16 @@ def test_sufficiency_without_engine_is_a_configuration_error() -> None:
         wf.run(agent=ScriptedAgent(), task="t")
 
 
-# --- transitions (Requirement 1.1, 1.2) -------------------------------------------
+# --- step order (Requirement 1.1, 1.2) -------------------------------------------
 
 
-def test_steps_run_in_declaration_order_by_default() -> None:
+def test_steps_run_in_declaration_order() -> None:
     wf = Workflow("w")
     wf.step("a")
     wf.step("b")
     wf.step("c")
-    assert [r["step"] for r in wf.run(agent=ScriptedAgent(), task="t").trace.records] == [
-        "a",
-        "b",
-        "c",
-    ]
-
-
-def test_undeclared_transition_is_rejected_naming_the_pair() -> None:
-    wf = Workflow("w")
-    wf.step("a", next=lambda result: "c")
-    wf.step("b")
-    wf.step("c")
-    with pytest.raises(TransitionError, match="a -> c"):
-        wf.run(agent=ScriptedAgent(), task="t")
-
-
-def test_declared_extra_transition_is_allowed() -> None:
-    wf = Workflow("w")
-    wf.step("a", next=lambda result: "c")
-    wf.step("b")
-    wf.step("c")
-    wf.allow("a", "c")
-    steps = [r["step"] for r in wf.run(agent=ScriptedAgent(), task="t").trace.records]
-    assert steps == ["a", "c"]
-
-
-def test_transition_to_unknown_step_is_rejected() -> None:
-    wf = Workflow("w")
-    wf.step("a")
-    with pytest.raises(TransitionError, match="unknown step"):
-        wf.allow("a", "zzz")
+    records = wf.run(agent=ScriptedAgent(), task="t").trace.records
+    assert [(r["step"], r["next"]) for r in records] == [("a", "b"), ("b", "c"), ("c", "end")]
 
 
 def test_duplicate_step_names_are_rejected() -> None:
@@ -280,14 +242,6 @@ def test_duplicate_step_names_are_rejected() -> None:
 def test_empty_workflow_cannot_run() -> None:
     with pytest.raises(ValueError, match="no steps"):
         Workflow("w").run(agent=ScriptedAgent(), task="t")
-
-
-def test_transition_loops_are_stopped() -> None:
-    wf = Workflow("w")
-    wf.step("a", next=lambda result: "a")
-    wf.allow("a", "a")
-    with pytest.raises(TransitionError, match="loop"):
-        wf.run(agent=ScriptedAgent(), task="t")
 
 
 def test_negative_max_retries_is_rejected() -> None:

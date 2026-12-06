@@ -136,18 +136,10 @@ def test_a_tool_call_escalation_is_queued(tmp_path: Path) -> None:
     assert [i.reason for i in queue.items()] == ["deletes need a human"]
 
 
-def test_completed_and_abstained_runs_queue_nothing(tmp_path: Path) -> None:
+def test_completed_runs_queue_nothing(tmp_path: Path) -> None:
     queue = EscalationQueue(tmp_path / "q.jsonl")
     ok = workflow(queue).run(agent=agent_returning(GOOD), task="t", context={"order_id": "8812"})
     assert ok.status == "completed"
-
-    wf = Workflow("w", engine=make_engine(), escalation_queue=queue)
-    wf.step("lookup", sufficiency="r@v1", on_insufficient="abstain")
-    assert (
-        wf.run(agent=agent_returning(), task="t", context={"order_id": "0000"}).status
-        == "abstained"
-    )
-
     assert queue.items() == []
 
 

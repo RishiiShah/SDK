@@ -12,7 +12,7 @@ A certified rubric that says `insufficient` is the other way a run gets stopped.
 ## Decision
 
 With `Workflow(warn_mode=True)`, a blocking `insufficient` verdict is recorded (`would_block: true`, `blocking: true`, `advisory: false`) and the run continues to the model.
-Without warn mode it escalates or abstains as before.
+Without warn mode it escalates as before (abstain was removed on 2026-12-06).
 `advisory` still means only "the rubric is not certified".
 
 ## Alternatives considered

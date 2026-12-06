@@ -1,4 +1,4 @@
-"""Workflow: named steps, declared transitions, and the run loop.
+"""Workflow: named steps, run in the order they are declared, and the run loop.
 
 Per step: sufficiency check (before the model acts), then agent call, then gate. Every step
 appends one record to the trace.
@@ -33,14 +33,7 @@ from gatework.queue import EscalationItem, EscalationQueue
 from gatework.rules import Rule, ToolCall
 from gatework.trace import Trace, input_hash
 
-OnInsufficient = Literal["escalate", "abstain"]
-RunStatus = Literal["completed", "escalated", "abstained"]
-
-_MAX_STEP_VISITS = 1000  # guard against transition loops
-
-
-class TransitionError(Exception):
-    """A step tried to move somewhere the workflow did not declare."""
+RunStatus = Literal["completed", "escalated"]
 
 
 class ToolCallRefused(Exception):  # noqa: N818  (reads better at call sites than ...Error)
@@ -81,8 +74,6 @@ class Step:
     #: Rubric whose `outputs` checks judge this step's output (engine-side).
     output_rubric: str | None = None
     max_retries: int = 0
-    on_insufficient: OnInsufficient = "escalate"
-    next: Callable[[BaseModel | None], str | None] | None = None
     protected: bool = False
     commit: Callable[[Release], dict[str, Any] | None] | None = None
     #: Output field holding free text whose facts must cite the bundle (see gatework.citations).
@@ -206,7 +197,6 @@ class Workflow:
         self._warn_mode = warn_mode
         self._clock = clock
         self._steps: dict[str, Step] = {}
-        self._allowed: dict[str, set[str]] = {}
 
     # --- definition -----------------------------------------------------------------
 
@@ -220,8 +210,6 @@ class Workflow:
         sufficiency: str | None = None,
         output_rubric: str | None = None,
         max_retries: int = 0,
-        on_insufficient: OnInsufficient = "escalate",
-        next: Callable[[BaseModel | None], str | None] | None = None,  # noqa: A002
         protected: bool = False,
         commit: Callable[[Release], dict[str, Any] | None] | None = None,
         cite: str | None = None,
@@ -241,7 +229,6 @@ class Workflow:
                 raise ValueError(f"cite names {cite!r}, which {output.__name__} does not declare")
         if protected:
             self._check_protected(name, output, sufficiency, output_rubric)
-        previous = list(self._steps)[-1] if self._steps else None
         self._steps[name] = Step(
             name,
             output,
@@ -250,14 +237,10 @@ class Workflow:
             sufficiency,
             output_rubric,
             max_retries,
-            on_insufficient,
-            next,
             protected,
             commit,
             cite,
         )
-        if previous is not None:
-            self._allowed.setdefault(previous, set()).add(name)
 
     def _check_protected(
         self,
@@ -277,13 +260,6 @@ class Workflow:
             raise ValueError(
                 f"protected step {name!r} needs an engine with strict reads and checks"
             )
-
-    def allow(self, source: str, target: str) -> None:
-        """Declare an extra allowed transition."""
-        for name in (source, target):
-            if name not in self._steps:
-                raise TransitionError(f"unknown step: {name}")
-        self._allowed.setdefault(source, set()).add(target)
 
     # --- execution ------------------------------------------------------------------
 
@@ -319,20 +295,15 @@ class Workflow:
         )
         strict_gate = Gate(strict)
 
-        current: str | None = next(iter(self._steps))
-        visits = 0
-        while current is not None:
-            visits += 1
-            if visits > _MAX_STEP_VISITS:
-                raise TransitionError(f"more than {_MAX_STEP_VISITS} step visits; loop?")
-            step = self._steps[current]
+        steps = list(self._steps.values())
+        for index, step in enumerate(steps):
             record, terminal, value = self._run_step(
                 step, agent, task, ctx, result, gate, recorder, strict_gate, strict
             )
             if value is not None:
                 result.outputs[step.name] = value
             if terminal is not None:
-                record["next"] = record.get("next") or terminal
+                record["next"] = terminal
                 result.trace.append(record)
                 if terminal == "escalate" and self._queue is not None:
                     self._queue.append(
@@ -345,24 +316,9 @@ class Workflow:
                         )
                     )
                 return result
-            current = self._resolve_next(step, value)
-            record["next"] = current or "end"
+            record["next"] = steps[index + 1].name if index + 1 < len(steps) else "end"
             result.trace.append(record)
         return result
-
-    def _resolve_next(self, step: Step, value: BaseModel | None) -> str | None:
-        if step.next is None:
-            names = list(self._steps)
-            index = names.index(step.name) + 1
-            return names[index] if index < len(names) else None
-        target = step.next(value)
-        if target is None:
-            return None
-        if target not in self._steps:
-            raise TransitionError(f"unknown step: {target}")
-        if target not in self._allowed.get(step.name, set()):
-            raise TransitionError(f"{step.name} -> {target} is not a declared transition")
-        return target
 
     def _run_step(
         self,
@@ -405,9 +361,6 @@ class Workflow:
             if terminal == "escalate":
                 result.status = "escalated"
                 record["outcome"] = "escalate"
-            elif terminal == "abstain":
-                result.status = "abstained"
-                record["outcome"] = "abstain"
             return record, terminal, value
 
         verdict: Verdict | None = None
@@ -419,7 +372,6 @@ class Workflow:
                 record["sufficiency_ms"] = round((self._clock() - call_started) * 1000, 3)
             except EngineUnavailableError as exc:
                 record["sufficiency"] = "unavailable"
-                record["next"] = "escalate"
                 return finish("escalate", f"engine unavailable: {exc}")
 
             record["sufficiency"] = verdict.status
@@ -436,9 +388,9 @@ class Workflow:
                     # Warn mode: report what enforcement would have done, then carry on.
                     record["would_block"] = True
                 elif verdict.blocking:
-                    record["next"] = step.on_insufficient
+                    # Missing key facts always go to a person; the model never guesses past them.
                     reason = "insufficient context: " + "; ".join(str(m) for m in verdict.missing)
-                    return finish(step.on_insufficient, reason)
+                    return finish("escalate", reason)
                 else:
                     record["advisory"] = True  # uncertified rubric: reported, never blocks
 

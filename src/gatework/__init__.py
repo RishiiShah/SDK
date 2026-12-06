@@ -10,7 +10,6 @@ from gatework.workflow import (
     Release,
     RunResult,
     ToolCallRefused,
-    TransitionError,
     Workflow,
 )
 
@@ -33,7 +32,6 @@ __all__ = [
     "ToolCallRefused",
     "Trace",
     "TraceExporter",
-    "TransitionError",
     "Workflow",
     "__version__",
     "check_citations",

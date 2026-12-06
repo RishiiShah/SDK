@@ -1,7 +1,7 @@
 """UC-1 refund bot from the PRD, running on the in-memory engine.
 
 python examples/refund_bot.py            # US customer: answered, retried once
-python examples/refund_bot.py EU         # no EU policy: abstains before the model acts
+python examples/refund_bot.py EU         # no EU policy: escalates to a person before the model acts
 """
 
 from __future__ import annotations
