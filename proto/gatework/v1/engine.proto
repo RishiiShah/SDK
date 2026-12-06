@@ -126,9 +126,153 @@ message OutputVerdict {
   repeated Evidence evidence = 11;    // evidence the verdict was decided on
 }
 
+// ---------------------------------------------------------------------------
+// Fact sheet and case check (phase 1 contract, ADR 014). Additive in v1: the
+// calls above stay until phase 4.
+// ---------------------------------------------------------------------------
+
+// Ask for the facts a workflow needs before the agent runs.
+message FactSheetRequest {
+  string api_version = 1;
+  string tenant = 2;
+  string rule_book_ref = 3;   // "refund@<version>" or "refund" for the latest certified
+  string context_json = 4;    // request context, e.g. {"order_id":"8812"}
+  int64 as_of_unix_ms = 5;    // 0 = engine clock; set it to replay a recorded case
+}
+
+// One numbered fact on the sheet.
+message Fact {
+  string id = 1;              // "F1", "F2", ... in stable order: needs, then links, then derived
+  string name = 2;            // e.g. "order.delivered_at", "payments", "derived.paid_total"
+  string meaning = 3;         // from the data map
+  string type = 4;            // data map type: id, text, enum, number, money, datetime, date, bool
+  string unit = 5;            // e.g. currency code or "days"; empty when none applies
+  string value_json = 6;
+  string source = 7;          // e.g. "postgres.orders"; empty for derived facts
+  string key_json = 8;        // lookup key as a JSON object
+  uint64 age_secs = 9;
+  Provenance provenance = 10;
+  bool unsure = 11;
+  string unsure_reason = 12;
+  bool derived = 13;
+}
+
+// A rule from the rule book that applies to this case.
+message RuleSummary {
+  string id = 1;
+  string reason = 2;
+  string applies_to = 3;      // action name, "reply", or empty for every item
+}
+
+message FactSheet {
+  string api_version = 1;
+  string case_id = 2;
+  repeated Fact facts = 3;
+  repeated MissingItem missing = 4;
+  repeated RuleSummary rules = 5;
+  bool sufficient = 6;        // false when a needed fact is missing, stale or unsure
+  string data_map_id = 7;
+  string data_map_version = 8;
+  string rule_book_id = 9;
+  string rule_book_version = 10;
+  int64 as_of_unix_ms = 11;
+  string seal = 12;           // engine HMAC over the sheet with this field empty, lowercase hex
+  string rendered = 13;       // plain text for the agent's prompt
+}
+
+// A read the agent made, as seen by the tool wrapper.
+message Lookup {
+  string tool = 1;
+  string args_json = 2;
+  string result_json = 3;
+}
+
+// A tool call the agent wants to make; held until the check decides.
+message Action {
+  string id = 1;
+  string tool = 2;
+  string args_json = 3;
+}
+
+// Strict mode only: a claim the agent ties to a fact number.
+message Claim {
+  string type = 1;
+  string fact_id = 2;
+  string value_json = 3;
+}
+
+message CaseCheckRequest {
+  string api_version = 1;
+  string tenant = 2;
+  FactSheet fact_sheet = 3;   // as returned by BuildFactSheet; a changed sheet is rejected
+  string reply_text = 4;
+  repeated Lookup lookups = 5;
+  repeated Action actions = 6;
+  repeated Claim claims = 7;  // strict mode only
+  uint32 attempt = 8;         // 1-based
+}
+
+enum ItemKind {
+  ITEM_KIND_UNSPECIFIED = 0;
+  ITEM_KIND_FACT = 1;
+  ITEM_KIND_ACTION = 2;
+  ITEM_KIND_CLAIM = 3;
+  ITEM_KIND_DECISION = 4;
+}
+
+// 0 = unspecified: never read as ok.
+enum ItemStatus {
+  ITEM_STATUS_UNSPECIFIED = 0;
+  ITEM_STATUS_OK = 1;
+  ITEM_STATUS_WRONG_VALUE = 2;
+  ITEM_STATUS_WRONG_MEANING = 3;
+  ITEM_STATUS_MADE_UP = 4;
+  ITEM_STATUS_BREAKS_RULE = 5;
+  ITEM_STATUS_UNSURE = 6;
+}
+
+// 0 = unspecified: never read as send.
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  OUTCOME_SEND = 1;
+  OUTCOME_RETRY = 2;
+  OUTCOME_BLOCK = 3;
+  OUTCOME_PERSON = 4;
+}
+
+message ItemResult {
+  ItemKind kind = 1;
+  string text = 2;            // the checked text from the reply, or a description of the action
+  uint32 span_start = 3;      // Unicode code point offsets into reply_text, end exclusive;
+  uint32 span_end = 4;        // both 0 when the item has no place in the reply
+  ItemStatus status = 5;
+  string fact_id = 6;
+  string rule_id = 7;
+  string expected_json = 8;
+  string found_json = 9;
+  string reason = 10;
+}
+
+message CaseResult {
+  string api_version = 1;
+  string case_id = 2;
+  repeated ItemResult items = 3;
+  double unchecked_share = 4; // 0.0 - 1.0
+  Outcome outcome = 5;
+  Outcome would_outcome = 6;  // the outcome outside watch mode
+  bool watch = 7;
+  string reason = 8;
+  string data_map_version = 9;
+  string rule_book_version = 10;
+  int64 as_of_unix_ms = 11;
+}
+
 service Engine {
   rpc CheckSufficiency(CheckRequest) returns (Verdict);
   rpc EvaluateOutput(EvaluateRequest) returns (OutputVerdict);
   rpc GetEvidence(EvidenceRequest) returns (EvidenceReply);
   rpc Exists(EvidenceRequest) returns (ExistsReply);
+  // Replay = send the recorded FactSheet and request again; no separate call.
+  rpc BuildFactSheet(FactSheetRequest) returns (FactSheet);
+  rpc CheckCase(CaseCheckRequest) returns (CaseResult);
 }

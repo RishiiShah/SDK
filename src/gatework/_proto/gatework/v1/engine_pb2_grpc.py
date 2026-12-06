@@ -54,6 +54,16 @@ class EngineStub:
                 request_serializer=gatework_dot_v1_dot_engine__pb2.EvidenceRequest.SerializeToString,
                 response_deserializer=gatework_dot_v1_dot_engine__pb2.ExistsReply.FromString,
                 _registered_method=True)
+        self.BuildFactSheet = channel.unary_unary(
+                '/gatework.v1.Engine/BuildFactSheet',
+                request_serializer=gatework_dot_v1_dot_engine__pb2.FactSheetRequest.SerializeToString,
+                response_deserializer=gatework_dot_v1_dot_engine__pb2.FactSheet.FromString,
+                _registered_method=True)
+        self.CheckCase = channel.unary_unary(
+                '/gatework.v1.Engine/CheckCase',
+                request_serializer=gatework_dot_v1_dot_engine__pb2.CaseCheckRequest.SerializeToString,
+                response_deserializer=gatework_dot_v1_dot_engine__pb2.CaseResult.FromString,
+                _registered_method=True)
 
 
 class EngineServicer:
@@ -83,6 +93,19 @@ class EngineServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def BuildFactSheet(self, request, context):
+        """Replay = send the recorded FactSheet and request again; no separate call.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CheckCase(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_EngineServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -105,6 +128,16 @@ def add_EngineServicer_to_server(servicer, server):
                     servicer.Exists,
                     request_deserializer=gatework_dot_v1_dot_engine__pb2.EvidenceRequest.FromString,
                     response_serializer=gatework_dot_v1_dot_engine__pb2.ExistsReply.SerializeToString,
+            ),
+            'BuildFactSheet': grpc.unary_unary_rpc_method_handler(
+                    servicer.BuildFactSheet,
+                    request_deserializer=gatework_dot_v1_dot_engine__pb2.FactSheetRequest.FromString,
+                    response_serializer=gatework_dot_v1_dot_engine__pb2.FactSheet.SerializeToString,
+            ),
+            'CheckCase': grpc.unary_unary_rpc_method_handler(
+                    servicer.CheckCase,
+                    request_deserializer=gatework_dot_v1_dot_engine__pb2.CaseCheckRequest.FromString,
+                    response_serializer=gatework_dot_v1_dot_engine__pb2.CaseResult.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -215,6 +248,60 @@ class Engine:
             '/gatework.v1.Engine/Exists',
             gatework_dot_v1_dot_engine__pb2.EvidenceRequest.SerializeToString,
             gatework_dot_v1_dot_engine__pb2.ExistsReply.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def BuildFactSheet(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gatework.v1.Engine/BuildFactSheet',
+            gatework_dot_v1_dot_engine__pb2.FactSheetRequest.SerializeToString,
+            gatework_dot_v1_dot_engine__pb2.FactSheet.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CheckCase(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gatework.v1.Engine/CheckCase',
+            gatework_dot_v1_dot_engine__pb2.CaseCheckRequest.SerializeToString,
+            gatework_dot_v1_dot_engine__pb2.CaseResult.FromString,
             options,
             channel_credentials,
             insecure,
