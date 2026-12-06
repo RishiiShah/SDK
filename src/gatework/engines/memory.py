@@ -7,12 +7,15 @@ It is deterministic and makes no network or model calls.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections import deque
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
+from gatework.case import Action, CaseResult, Claim, FactSheet, Lookup
 from gatework.engines.mini_cel import ExpressionError, evaluate
 from gatework.evidence import (
+    EngineError,
     EvidenceItem,
     MissingItem,
     OutputVerdict,
@@ -74,6 +77,12 @@ class InMemoryEngine:
     def __init__(self) -> None:
         self._sources: dict[str, _Source] = {}
         self._rubrics: dict[str, _Rubric] = {}
+        # Scripted replies for the fact sheet and case check calls: this engine does not build
+        # sheets or check replies itself, tests queue what the real engine would return.
+        self._fact_sheets: dict[str, deque[FactSheet]] = {}
+        self._case_results: dict[str, deque[CaseResult]] = {}
+        #: Every build_fact_sheet and check_case call, as (call name, arguments), in order.
+        self.case_calls: list[tuple[str, dict[str, Any]]] = []
 
     def add_source(
         self, name: str, records: Iterable[dict[str, Any]], *, freshness_secs: int = 0
@@ -89,6 +98,70 @@ class InMemoryEngine:
         outputs: Iterable[OutputRule] = (),
     ) -> None:
         self._rubrics[ref] = _Rubric(tuple(requires), certified, tuple(outputs))
+
+    def queue_fact_sheet(self, rule_book_ref: str, sheet: FactSheet) -> None:
+        """Queue a sheet for ``build_fact_sheet(rule_book_ref)``; each call takes the next one."""
+        self._fact_sheets.setdefault(rule_book_ref, deque()).append(sheet)
+
+    def queue_case_result(self, rule_book_id: str, result: CaseResult) -> None:
+        """Queue a result for ``check_case`` on a sheet whose ``rule_book_id`` matches; each
+        call takes the next one, so retries can be scripted in order."""
+        self._case_results.setdefault(rule_book_id, deque()).append(result)
+
+    # --- CaseEngineClient (scripted) -------------------------------------------------
+
+    def build_fact_sheet(
+        self,
+        tenant: str,
+        rule_book_ref: str,
+        context: dict[str, Any],
+        as_of_unix_ms: int = 0,
+    ) -> FactSheet:
+        self.case_calls.append(
+            (
+                "build_fact_sheet",
+                {
+                    "tenant": tenant,
+                    "rule_book_ref": rule_book_ref,
+                    "context": dict(context),
+                    "as_of_unix_ms": as_of_unix_ms,
+                },
+            )
+        )
+        queue = self._fact_sheets.get(rule_book_ref)
+        if not queue:
+            raise UnknownRubricError(f"no fact sheet queued for rule book: {rule_book_ref}")
+        return queue.popleft()
+
+    def check_case(
+        self,
+        tenant: str,
+        fact_sheet: FactSheet,
+        reply_text: str,
+        lookups: Sequence[Lookup],
+        actions: Sequence[Action],
+        claims: Sequence[Claim] = (),
+        attempt: int = 1,
+    ) -> CaseResult:
+        self.case_calls.append(
+            (
+                "check_case",
+                {
+                    "tenant": tenant,
+                    "fact_sheet": fact_sheet,
+                    "reply_text": reply_text,
+                    "lookups": tuple(lookups),
+                    "actions": tuple(actions),
+                    "claims": tuple(claims),
+                    "attempt": attempt,
+                },
+            )
+        )
+        queue = self._case_results.get(fact_sheet.rule_book_id)
+        if not queue:
+            # Fail loudly: a missing script must never look like a passing check.
+            raise EngineError(f"no case result queued for rule book: {fact_sheet.rule_book_id}")
+        return queue.popleft()
 
     # --- EngineClient ---------------------------------------------------------------
 

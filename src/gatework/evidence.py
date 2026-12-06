@@ -11,7 +11,12 @@ import json
 from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from gatework.case import Action, CaseResult, Claim, FactSheet, Lookup
 
 
 class Provenance(str, Enum):
@@ -159,6 +164,33 @@ class StrictEngineClient(EngineClient, Protocol):
     """An engine that can read a record from the system of record, bypassing any cache."""
 
     def read(self, source: str, key: dict[str, Any], *, mode: ReadMode) -> EvidenceItem | None: ...
+
+
+@runtime_checkable
+class CaseEngineClient(EngineClient, Protocol):
+    """An engine with the fact sheet and case check calls (phase 1 contract).
+
+    A separate protocol so engines without these calls still satisfy :class:`EngineClient`.
+    """
+
+    def build_fact_sheet(
+        self,
+        tenant: str,
+        rule_book_ref: str,
+        context: dict[str, Any],
+        as_of_unix_ms: int = 0,
+    ) -> FactSheet: ...
+
+    def check_case(
+        self,
+        tenant: str,
+        fact_sheet: FactSheet,
+        reply_text: str,
+        lookups: Sequence[Lookup],
+        actions: Sequence[Action],
+        claims: Sequence[Claim] = (),
+        attempt: int = 1,
+    ) -> CaseResult: ...
 
 
 class RecordingEngine:

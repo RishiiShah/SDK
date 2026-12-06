@@ -17,8 +17,9 @@ import grpc
 
 from gatework._proto.gatework.v1 import engine_pb2 as pb
 from gatework._proto.gatework.v1 import engine_pb2_grpc as pb_grpc
+from gatework.case import Action, Claim, FactSheet, Lookup
 from gatework.engines.memory import InMemoryEngine
-from gatework.evidence import UnknownRubricError, UnknownSourceError
+from gatework.evidence import EngineError, UnknownRubricError, UnknownSourceError
 
 API_VERSION = "1"
 
@@ -33,6 +34,9 @@ class FakeEngineServicer(pb_grpc.EngineServicer):
         # 0 simulates an engine that predates the field; another value forces a mismatch.
         self.ack_read_mode: Any = None
         self.ack_verification: Any = None
+        self.override_outcome: Any = None
+        #: The last CaseCheckRequest received, to check what the client sent on the wire.
+        self.last_case_request: Any = None
 
     def _check_version(self, request: Any, context: grpc.ServicerContext) -> None:
         if request.api_version != API_VERSION:
@@ -150,6 +154,44 @@ class FakeEngineServicer(pb_grpc.EngineServicer):
         except UnknownSourceError as exc:
             context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
         return pb.ExistsReply(api_version=API_VERSION, exists=exists)
+
+    def BuildFactSheet(self, request: Any, context: grpc.ServicerContext) -> Any:  # noqa: N802
+        self._check_version(request, context)
+        self.seen_tenants.append(request.tenant)
+        try:
+            sheet = self.engine.build_fact_sheet(
+                request.tenant,
+                request.rule_book_ref,
+                json.loads(request.context_json or "{}"),
+                request.as_of_unix_ms,
+            )
+        except UnknownRubricError as exc:
+            context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+        return sheet.to_proto()
+
+    def CheckCase(self, request: Any, context: grpc.ServicerContext) -> Any:  # noqa: N802
+        self._check_version(request, context)
+        self.seen_tenants.append(request.tenant)
+        self.last_case_request = request
+        try:
+            result = self.engine.check_case(
+                request.tenant,
+                FactSheet.from_proto(request.fact_sheet),
+                request.reply_text,
+                [
+                    Lookup(lk.tool, json.loads(lk.args_json), json.loads(lk.result_json))
+                    for lk in request.lookups
+                ],
+                [Action(a.id, a.tool, json.loads(a.args_json)) for a in request.actions],
+                [Claim(c.type, c.fact_id, json.loads(c.value_json)) for c in request.claims],
+                request.attempt,
+            )
+        except EngineError as exc:
+            context.abort(grpc.StatusCode.INTERNAL, str(exc))
+        reply = result.to_proto()
+        if self.override_outcome is not None:
+            reply.outcome = self.override_outcome
+        return reply
 
 
 @contextmanager
