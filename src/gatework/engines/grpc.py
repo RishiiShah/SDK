@@ -45,6 +45,11 @@ class GrpcEngine:
         self._channel = channel or grpc.insecure_channel(target)
         self._stub = pb_grpc.EngineStub(self._channel)  # type: ignore[no-untyped-call]  # generated
 
+    @property
+    def tenant(self) -> str:
+        """The tenant a :class:`~gatework.Workflow` uses when it is not given one."""
+        return self._tenant
+
     def close(self) -> None:
         self._channel.close()
 

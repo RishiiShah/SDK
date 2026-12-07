@@ -55,6 +55,6 @@ plugins = ["pydantic.mypy"]
 exclude = ["src/gatework/_proto"]
 
 [[tool.mypy.overrides]]
-module = ["gatework._proto.*", "grpc.*", "gatework_engine"]
+module = ["gatework._proto.*", "grpc.*"]
 ignore_errors = true
 ignore_missing_imports = true

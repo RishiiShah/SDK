@@ -2,7 +2,7 @@
 
 from gatework.actions import Release, Tool, ToolBox, action, lookup
 from gatework.case import Claim, FactSheet, Outcome
-from gatework.queue import EscalationItem, EscalationQueue, Resolution
+from gatework.queue import EscalationItem, EscalationQueue, FlagCounts, Resolution
 from gatework.replay import ReplayReport, replay, replay_file
 from gatework.strict import Reply, claim
 from gatework.trace import Trace, TraceExporter
@@ -16,6 +16,7 @@ __all__ = [
     "EscalationItem",
     "EscalationQueue",
     "FactSheet",
+    "FlagCounts",
     "Outcome",
     "Release",
     "ReplayReport",

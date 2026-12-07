@@ -58,7 +58,11 @@ def sheet_for(region: str) -> FactSheet:
 
 def make_engine(region: str, *, wrong_first: bool = False) -> InMemoryEngine:
     """A scripted engine holding the decisions a real engine would make for this demo."""
-    engine = InMemoryEngine()
+    return script(InMemoryEngine(), region, wrong_first=wrong_first)
+
+
+def script(engine: InMemoryEngine, region: str, *, wrong_first: bool = False) -> InMemoryEngine:
+    """Queue one case's sheet and results on ``engine``; cases run in the order queued."""
     engine.queue_fact_sheet(RULE_BOOK, sheet_for(region))
     if region == "EU":
         engine.queue_case_result(

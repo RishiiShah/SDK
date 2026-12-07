@@ -1,19 +1,14 @@
-"""Engine client protocols, errors and the shared evidence types.
+"""Engine client protocol, errors and the small types shared with the case types.
 
 A workflow needs a :class:`CaseEngineClient`: the gRPC client and the scripted in-memory engine
-both satisfy it, so workflow code does not change between modes. The rubric-era types
-(``Verdict``, ``OutputVerdict``, ``EvidenceItem``, :class:`EngineClient`) remain only for the
-in-process engine until phase 4 of the reset plan.
+both satisfy it, so workflow code does not change between modes.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
-from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -27,54 +22,6 @@ class Provenance(str, Enum):
     INFERRED = "inferred"  # LLM or fuzzy match; never passes or blocks
 
 
-class ReadMode(str, Enum):
-    CACHED = "cached"  # may serve a cached observation
-    AUTHORITATIVE = "authoritative"  # must read the system of record now
-
-
-Verification = Literal["legacy", "strict"]
-
-
-def value_digest(value: Any) -> str:
-    """``sha256:<hex>`` over compact, key-sorted JSON; the engine computes the same digest.
-
-    It identifies the exact value a check judged. It does not make that value retrievable from
-    the source, so a trace keeps the value itself next to it.
-    """
-    text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
-
-
-@dataclass(frozen=True)
-class EvidenceItem:
-    source: str
-    key: dict[str, Any]
-    value: dict[str, Any]
-    provenance: Provenance = Provenance.EXTRACTED
-    freshness_secs: int = 0
-    quality: float = 1.0
-    normalizations: tuple[str, ...] = ()
-    read_mode: ReadMode = ReadMode.CACHED
-    reference: str = ""
-
-    def to_trace(self, *, audit: bool = False) -> dict[str, Any]:
-        """A copy for the trace. ``audit`` adds the read mode and digest (protected post-checks);
-        without it the legacy shape is unchanged."""
-        record = {
-            "source": self.source,
-            "key": deepcopy(self.key),
-            "value": deepcopy(self.value),
-            "provenance": self.provenance.value,
-            "freshness_secs": self.freshness_secs,
-            "quality": self.quality,
-            "normalizations": list(self.normalizations),
-        }
-        if audit:
-            record["read_mode"] = self.read_mode.value
-            record["digest"] = self.reference
-        return record
-
-
 @dataclass(frozen=True)
 class MissingItem:
     source: str
@@ -82,42 +29,6 @@ class MissingItem:
 
     def __str__(self) -> str:
         return f"{self.source}: {self.reason}"
-
-
-@dataclass(frozen=True)
-class Verdict:
-    status: Literal["sufficient", "insufficient"]
-    rubric_id: str
-    rubric_version: str
-    missing: tuple[MissingItem, ...] = ()
-    blocking: bool = False  # only certified rubrics decided on extracted evidence block
-    evidence: tuple[EvidenceItem, ...] = ()
-    # Failing warn checks and gaps in corroborating sources. They never change the status.
-    warnings: tuple[MissingItem, ...] = ()
-
-    @property
-    def rubric_ref(self) -> str:
-        return f"{self.rubric_id}@{self.rubric_version}"
-
-
-@dataclass(frozen=True)
-class OutputVerdict:
-    """The engine's judgement of a model output against the rubric's `outputs` checks."""
-
-    decision: Literal["pass", "block", "escalate"]
-    rubric_id: str
-    rubric_version: str
-    reason: str = ""
-    check: str = ""
-    blocking: bool = False  # only certified rubrics enforce
-    missing: tuple[MissingItem, ...] = ()
-    warnings: tuple[MissingItem, ...] = ()  # the sufficiency warnings; never change the decision
-    verification: Verification = "legacy"
-    evidence: tuple[EvidenceItem, ...] = ()
-
-    @property
-    def rubric_ref(self) -> str:
-        return f"{self.rubric_id}@{self.rubric_version}"
 
 
 class EngineError(Exception):
@@ -128,41 +39,12 @@ class UnknownRubricError(EngineError):
     """The requested rubric does not exist. This is an error, not an insufficient verdict."""
 
 
-class UnknownSourceError(EngineError):
-    """The evidence source is not registered. A typo must not look like 'record not found'."""
-
-
 class UnsupportedApiVersionError(EngineError):
     """Client and engine disagree on the contract version."""
 
 
-class UnsupportedCapabilityError(EngineError):
-    """The engine cannot do what was requested (e.g. strict verification). Callers fail closed."""
-
-
 class EngineUnavailableError(EngineError):
     """The engine could not be reached. Callers fail closed (escalate), never pass."""
-
-
-@runtime_checkable
-class EngineClient(Protocol):
-    """The old rubric calls. Only :class:`~gatework.engines.inprocess.InProcessEngine` still has
-    them; they go with it in phase 4 of the reset plan."""
-
-    def check_sufficiency(self, rubric_ref: str, context: dict[str, Any]) -> Verdict: ...
-
-    def evaluate_output(
-        self,
-        rubric_ref: str,
-        context: dict[str, Any],
-        output: dict[str, Any],
-        *,
-        verification: Verification = "legacy",
-    ) -> OutputVerdict: ...
-
-    def get(self, source: str, **key: Any) -> dict[str, Any] | None: ...
-
-    def exists(self, source: str, **key: Any) -> bool: ...
 
 
 @runtime_checkable

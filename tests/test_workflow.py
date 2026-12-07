@@ -102,7 +102,7 @@ def test_send_runs_held_actions_once_and_returns_the_reply() -> None:
     assert release.operation_id == "c1:A1"
     assert release.receipt == {"refund_id": "rf-1"}
     # While the agent ran, the action was held, not run.
-    assert agent.seen[0]["status"] == "held" and "held until checked" in agent.seen[0]["message"]
+    assert agent.seen[0]["status"] == "held" and agent.seen[0]["tool"] == "issue_refund"
     [sent] = checks(engine)
     assert [(a.id, a.tool, a.args) for a in sent["actions"]] == [
         ("A1", "issue_refund", {"order_id": "8812", "amount_cents": 5299})
@@ -167,6 +167,50 @@ def test_watch_mode_lets_an_insufficient_case_run_and_records_would_person() -> 
     assert out.outcome is Outcome.SEND and out.would_outcome is Outcome.PERSON
     assert len(agent.requests) == 1 and shop.refunds == [("8812", 5299)]
     assert out.record["would_outcome"] == "person"
+
+
+def test_watch_mode_flags_go_to_the_queue_and_can_be_overruled(tmp_path: Any) -> None:
+    wrong = ItemResult(ItemKind.FACT, ItemStatus.WRONG_VALUE, fact_id="F1", reason="says $50")
+    engine = scripted(SHEET, result(Outcome.SEND, Outcome.RETRY, items=(wrong,), reason="wrong"))
+    wf, queue = make(engine, Shop(), tmp_path)
+    out = wf.run(Agent(), "refund", case_id="c1")
+
+    assert out.outcome is Outcome.SEND
+    assert queue is not None
+    [item] = queue.items()
+    assert (item.case, item.outcome, item.would_outcome) == ("c1", "watch", "retry")
+    assert item.reason == "wrong" and item.items[0]["fact_id"] == "F1"
+    queue.resolve("c1", "overrule", by="ana")
+    counts = queue.counts()
+    assert (counts.flags, counts.watch, counts.false_alarms, counts.watch_false_alarms) == (
+        1,
+        1,
+        1,
+        1,
+    )
+
+
+def test_watch_mode_flag_from_the_precheck_keeps_its_reason(tmp_path: Any) -> None:
+    engine = scripted(
+        SHORT,
+        result(Outcome.SEND, Outcome.PERSON, reason="key facts missing"),
+        result(Outcome.SEND, Outcome.SEND),
+    )
+    wf, queue = make(engine, Shop(), tmp_path)
+    wf.run(Agent(), "refund")
+    assert queue is not None
+    [item] = queue.items()
+    assert (item.outcome, item.would_outcome, item.reason) == (
+        "watch",
+        "person",
+        "key facts missing",
+    )
+
+
+def test_a_clean_send_is_not_queued(tmp_path: Any) -> None:
+    wf, queue = make(scripted(SHEET, result(Outcome.SEND)), Shop(), tmp_path)
+    wf.run(Agent(), "refund")
+    assert queue is not None and queue.items() == []
 
 
 def test_watch_mode_records_the_would_outcome() -> None:

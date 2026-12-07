@@ -43,6 +43,25 @@ def test_resolution_input_is_checked(tmp_path: Path) -> None:
     assert q.resolutions() == []
 
 
+def test_counts_are_per_case_and_use_the_latest_resolution(tmp_path: Path) -> None:
+    q = queue(tmp_path)
+    q.append(EscalationItem("c3", "refund-bot", "watch", "would retry", would_outcome="retry"))
+    q.append(EscalationItem("c4", "refund-bot", "watch", "would block", would_outcome="block"))
+    q.resolve("c1", "overrule", by="ana")
+    q.resolve("c1", "approve", by="ben")  # the later decision wins
+    q.resolve("c3", "overrule", by="ana")
+    q.resolve("c4", "approve", by="ana")
+
+    counts = q.counts()
+    assert (counts.flags, counts.watch, counts.resolved) == (4, 2, 3)
+    assert (counts.false_alarms, counts.watch_false_alarms) == (1, 1)
+    assert counts.false_alarm_rate == 1 / 3
+
+
+def test_no_resolutions_means_no_false_alarm_rate(tmp_path: Path) -> None:
+    assert queue(tmp_path).counts().false_alarm_rate is None
+
+
 def test_an_empty_queue_has_no_items(tmp_path: Path) -> None:
     q = EscalationQueue(tmp_path / "none.jsonl")
     assert q.items() == [] and q.resolutions() == []

@@ -1,5 +1,6 @@
 """Plain-function adapter: any callable becomes an agent and calls tools through the wrapper."""
 
+import json
 from typing import Any
 
 import pytest
@@ -64,8 +65,60 @@ def test_kwargs_gets_everything() -> None:
 
     Workflow("w", engine=engine(Outcome.SEND), rule_book="r").run(agent_from_function(answer), "t")
     assert keys == sorted(
-        ["task", "context", "sheet", "attempt", "reasons", "tools", "case_id", "request"]
+        [
+            "task",
+            "context",
+            "sheet",
+            "attempt",
+            "reasons",
+            "tools",
+            "messages",
+            "case_id",
+            "request",
+        ]
     )
+
+
+def test_messages_carry_the_sheet_the_task_and_retry_reasons() -> None:
+    seen: list[list[dict[str, str]]] = []
+
+    def answer(messages: list[dict[str, str]]) -> str:
+        seen.append(messages)
+        return "ok"
+
+    e = InMemoryEngine()
+    e.queue_fact_sheet("r", SHEET)
+    e.queue_case_result(
+        "r", CaseResult("c", Outcome.RETRY, Outcome.RETRY, reason="amount is wrong")
+    )
+    e.queue_case_result("r", CaseResult("c", Outcome.SEND, Outcome.SEND))
+    Workflow("w", engine=e, rule_book="r").run(agent_from_function(answer), "refund 1")
+    first, second = seen
+    assert first[0]["role"] == "system" and "F1 x = 1" in first[0]["content"]
+    assert first[1] == {"role": "user", "content": "refund 1"} and len(first) == 2
+    assert "amount is wrong" in second[2]["content"]
+
+
+def test_an_openai_style_tool_loop_gets_held_results_and_finishes() -> None:
+    done: list[int] = []
+
+    def refund(amount: int) -> str:
+        done.append(amount)
+        return "rf-1"
+
+    def answer(tools: ToolBox) -> str:
+        call: dict[str, Any] = {
+            "id": "call_1",
+            "function": {"name": "refund", "arguments": '{"amount": 5}'},
+        }
+        content = tools.run_tool_call(call["function"]["name"], call["function"]["arguments"])
+        held = json.loads(content)
+        assert done == [] and held["status"] == "held" and held["args"] == {"amount": 5}
+        return "Refund of $5 requested."
+
+    wf = Workflow("w", engine=engine(Outcome.SEND), rule_book="r", tools=[action(refund)])
+    out = wf.run(agent_from_function(answer), "t")
+    assert out.outcome is Outcome.SEND and done == [5]
 
 
 def test_unknown_required_parameters_fail_when_wiring() -> None:

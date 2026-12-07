@@ -6,22 +6,30 @@ The engine decides; the SDK acts on its decision.
 
 ## Use
 
+Quickstart (`examples/quickstart.py`; scripted engine by default):
+
+```sh
+python examples/quickstart.py                                         # scripted engine
+GATEWORK_ENGINE=grpc://127.0.0.1:7400 python examples/quickstart.py   # running engine
+```
+
 ```python
 from gatework import Workflow, action, lookup
 from gatework.evidence import Engine
 
-engine = Engine(url="grpc://127.0.0.1:7400")   # a running Gatework engine
-wf = Workflow("refunds", engine=engine, rule_book="refund",
+engine = Engine(url="grpc://127.0.0.1:7400", tenant="demo")   # or refund_bot.make_engine("US")
+wf = Workflow("refund-bot", engine=engine, rule_book="refund",
               tools=[lookup(get_order), action(issue_refund)])
-result = wf.run(my_agent, "Refund order 8812", context={"order_id": "8812"})
+result = wf.run(refund_agent, "Customer asks for a refund on order 8812",
+                context={"order_id": "8812", "region": "US"})
 ```
 
 One case per `run()`:
 
 1. The engine builds a fact sheet: numbered facts (`F1`, `F2`, ...), missing items, rules that apply.
 2. Sheet not sufficient: a person takes the case; the agent does not run (watch mode: it runs, the record keeps `would_outcome`).
-3. The agent gets `request.sheet`, `request.reasons` and `request.tools`.
-4. Lookups run and are recorded. Actions are held; the agent gets "held until checked".
+3. The agent gets `request.sheet` (`rendered`, `facts`), `request.reasons`, `request.tools`; `request.messages()` gives both as chat messages.
+4. Lookups run and are recorded. Actions are held; the agent gets `{"status": "held", "action_id", "tool", "args", "note": "runs only after the check passes"}` and carries on.
 5. The engine checks reply, lookups, held actions and strict-mode claims in one call.
 6. `send`: held actions run once, reply returned. `retry`: agent reruns with the engine's reasons. `block`: queued, never retried. `person`: queued.
 7. Engine down or erroring at any step: held actions never run; a person takes the case.
@@ -29,11 +37,23 @@ One case per `run()`:
 Strict mode: return `Reply(text, claims=(claim(request.sheet, "F1"),))`; the engine checks each claim against its fact.
 
 Record: one JSON line per case in a `Trace` file; `replay_file(path, engine)` re-checks it and reports differences.
-Queue: `EscalationQueue` holds blocked and person cases; `queue.resolve(case, "overrule", by="ana")` records a false alarm.
+Queue: `EscalationQueue` holds blocked and person cases, plus `watch` items (watch mode sent the case; the engine would have stopped it).
+`queue.resolve(case, "overrule", by="ana")` records a false alarm; `queue.counts()` gives flags, watch flags, false alarms and the false-alarm rate.
 
-Examples: `examples/refund_bot.py` (scripted engine), `examples/refund_bot_integrations.py` (plain function and LangGraph), `examples/strict_answer.py`, `examples/quickstart.py` (running engine).
+Tool-calling agents:
+- OpenAI-style loop: answer each tool call with `tools.run_tool_call(name, arguments)` (JSON text back).
+- LangGraph: `ToolCallNode()` in place of `ToolNode`; `agent_from_runnable(graph, messages_key="messages")` seeds the chat.
+- Neither adapter imports its framework.
+- A failing tool call sends the case to a person.
+
+Examples (all run on the scripted engine; all tested):
+- `examples/quickstart.py`: US and EU cases; `GATEWORK_ENGINE` switches to a running engine.
+- `examples/refund_bot.py`: retry on a wrong amount, then send.
+- `examples/refund_bot_integrations.py`: plain function and LangGraph node.
+- `examples/tool_calls.py`: OpenAI-style tool loop with a held refund.
+- `examples/strict_answer.py`: strict-mode claims.
+
 `InMemoryEngine` is a scripted stub: tests queue the sheets and results a real engine would return.
-`InProcessEngine` still serves only the old rubric calls; it goes in phase 4.
 
 ## Develop
 

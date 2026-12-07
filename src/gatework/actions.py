@@ -3,24 +3,30 @@
 Each tool is declared once as a lookup (a read, which runs and is recorded) or an action (a
 change, which is held and runs only after the engine's check says send). The agent calls tools
 through the :class:`ToolBox` it gets with each attempt.
+
+A held action gives the agent a structured result instead of the tool's own (see
+:func:`held_result`), so tool-calling agents (OpenAI-style message loops, LangGraph tool nodes)
+can put it in a tool message and carry on to their reply.
 """
 
 from __future__ import annotations
 
 import copy
 import inspect
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from gatework.case import Action, Lookup
+from gatework.trace import dumps
 
-__all__ = ["HELD", "Release", "Tool", "ToolBox", "action", "lookup", "run_held"]
+__all__ = ["HELD", "Release", "Tool", "ToolBox", "action", "held_result", "lookup", "run_held"]
 
 ToolKind = Literal["lookup", "action"]
 
-#: What the agent gets back from an action call instead of the tool's result.
-HELD = "held until checked: this action runs only if the check passes; do not say it is done"
+#: The note in a held action's result.
+HELD = "runs only after the check passes"
 
 
 @dataclass(frozen=True)
@@ -38,6 +44,17 @@ def lookup(fn: Callable[..., Any], *, name: str | None = None) -> Tool:
 def action(fn: Callable[..., Any], *, name: str | None = None) -> Tool:
     """Declare a change (refund, booking). It is held until the engine's check says send."""
     return Tool(name or str(getattr(fn, "__name__", "tool")), fn, "action")
+
+
+def held_result(held: Action) -> dict[str, Any]:
+    """What the agent gets back from an action call instead of the tool's result."""
+    return {
+        "status": "held",
+        "action_id": held.id,
+        "tool": held.tool,
+        "args": copy.deepcopy(held.args),
+        "note": HELD,
+    }
 
 
 def tool_table(tools: Sequence[Tool]) -> dict[str, Tool]:
@@ -70,7 +87,21 @@ class ToolBox:
             return result
         held = Action(f"A{len(self.held) + 1}", name, copy.deepcopy(arguments))
         self.held.append(held)
-        return {"status": "held", "action_id": held.id, "message": HELD}
+        return held_result(held)
+
+    def run_tool_call(self, name: str, arguments: str | Mapping[str, Any] | None = None) -> str:
+        """Run one tool call a model asked for and return the result as JSON text for the tool
+        message.
+
+        ``arguments`` is JSON text (OpenAI ``function.arguments``) or a mapping (LangChain
+        ``tool_calls[i]["args"]``). A lookup returns the tool's result; an action returns
+        :func:`held_result`. Errors (unknown tool, bad arguments, a failing lookup) raise, so
+        the case goes to a person instead of the model guessing around them.
+        """
+        args = json.loads(arguments) if isinstance(arguments, str) else dict(arguments or {})
+        if not isinstance(args, dict):
+            raise TypeError(f"arguments for tool {name!r} must be a JSON object, got {args!r}")
+        return dumps(self.call(name, **args))
 
     def __getitem__(self, name: str) -> Callable[..., Any]:
         if name not in self._tools:

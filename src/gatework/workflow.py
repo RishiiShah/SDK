@@ -50,6 +50,26 @@ class AgentRequest:
     #: Call tools through this: lookups run and are recorded, actions are held until checked.
     tools: ToolBox
 
+    def messages(self) -> list[dict[str, str]]:
+        """Chat messages for a model: the fact sheet as the system message, the task, and on a
+        retry why the engine sent the last reply back.
+
+        Plain ``role``/``content`` dicts, which OpenAI-style clients and LangGraph's
+        ``add_messages`` both accept. Agents that build their own prompt can ignore this and
+        read ``sheet.rendered``, ``sheet.facts`` and ``reasons`` directly.
+        """
+        out = [
+            {
+                "role": "system",
+                "content": f"Facts from the company's records:\n{self.sheet.rendered}",
+            },
+            {"role": "user", "content": self.task},
+        ]
+        if self.reasons:
+            listed = "\n".join(f"- {reason}" for reason in self.reasons)
+            out.append({"role": "user", "content": f"Your previous reply was sent back:\n{listed}"})
+        return out
+
 
 #: An agent returns the reply text, or a :class:`~gatework.strict.Reply` with strict-mode claims.
 Agent = Callable[[AgentRequest], "str | Reply"]
@@ -103,7 +123,7 @@ class Workflow:
         engine: CaseEngineClient,
         rule_book: str,
         tools: Sequence[Tool] = (),
-        tenant: str = "default",
+        tenant: str | None = None,
         escalation_queue: EscalationQueue | None = None,
         trace: Trace | None = None,
         clock: Callable[[], float] = time.perf_counter,
@@ -114,7 +134,8 @@ class Workflow:
         self._engine = engine
         self._rule_book = rule_book
         self._tools = tool_table(tools)
-        self._tenant = tenant
+        # Unset: the engine's own tenant (``Engine(url, tenant=...)``), else "default".
+        self._tenant = tenant if tenant is not None else str(getattr(engine, "tenant", "default"))
         self._queue = escalation_queue
         self._trace = trace
         self._clock = clock
@@ -149,6 +170,8 @@ class Workflow:
         }
         would = Outcome.UNSPECIFIED
         last: CaseResult | None = None
+        # The watch-mode pre-check result when it would have stopped the case.
+        pre_flag: CaseResult | None = None
 
         def ms(since: float) -> float:
             return round((self._clock() - since) * 1000, 3)
@@ -179,7 +202,7 @@ class Workflow:
             )
             if self._trace is not None:
                 self._trace.append(record)
-            if outcome is not Outcome.SEND and self._queue is not None:
+            if self._queue is not None and outcome is not Outcome.SEND:
                 self._queue.append(
                     EscalationItem(
                         case=case,
@@ -187,6 +210,21 @@ class Workflow:
                         outcome=outcome.value,
                         reason=reason,
                         items=_problems(last),
+                        would_outcome=final_would.value,
+                    )
+                )
+            elif self._queue is not None and final_would not in (Outcome.SEND, Outcome.UNSPECIFIED):
+                # Watch mode sent a case the engine would have stopped. Queue it so a person can
+                # approve or overrule the flag and false alarms are counted before blocking is on.
+                flagged = pre_flag or last
+                self._queue.append(
+                    EscalationItem(
+                        case=case,
+                        workflow=self.name,
+                        outcome="watch",
+                        reason=(flagged.reason if flagged else "") or final_would.value,
+                        items=_problems(flagged),
+                        would_outcome=final_would.value,
                     )
                 )
             return RunResult(case, outcome, reply, reason, final_would, released, record)
@@ -239,6 +277,8 @@ class Workflow:
             if pre.outcome is not Outcome.SEND:
                 return finish(_final(pre.outcome), pre.reason or "the fact sheet is not sufficient")
             would = pre.would_outcome
+            if would not in (Outcome.UNSPECIFIED, Outcome.SEND):
+                pre_flag = pre
 
         reasons: tuple[str, ...] = ()
         for attempt in range(1, _MAX_ATTEMPTS + 1):

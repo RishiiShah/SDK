@@ -1,8 +1,12 @@
 """Local person queue (PRD R5) and the person's verdict on each flag.
 
-A JSONL file, append-only. Each line has a ``kind``: ``escalation`` for a case the engine
-blocked or sent to a person, ``resolution`` for what a person decided about it. Nothing is
-edited or removed; the latest resolution for a case is the current one.
+A JSONL file, append-only. Each line has a ``kind``: ``escalation`` for a flagged case,
+``resolution`` for what a person decided about it. Nothing is edited or removed; the latest
+line for a case is the current one.
+
+A flagged case is one the engine blocked or sent to a person, or, in watch mode, one that was
+sent but that the engine would have stopped (outcome ``watch``). Queuing watch flags lets
+people overrule them, so the false-alarm rate is known before blocking is switched on.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from typing import Any, Literal
 
 from gatework.trace import dumps
 
-__all__ = ["Decision", "EscalationItem", "EscalationQueue", "Resolution"]
+__all__ = ["Decision", "EscalationItem", "EscalationQueue", "FlagCounts", "Resolution"]
 
 #: ``approve``: the person agrees with the flag. ``overrule``: the flag was wrong (a false alarm).
 Decision = Literal["approve", "overrule"]
@@ -27,12 +31,14 @@ Decision = Literal["approve", "overrule"]
 class EscalationItem:
     case: str
     workflow: str
-    #: "block" or "person".
+    #: "block", "person", or "watch" (sent in watch mode; the engine would have stopped it).
     outcome: str
     reason: str
     #: The engine's item results that were not ok, for the person to read.
     items: list[Any] = field(default_factory=list)
     at: str = ""  # ISO-8601 UTC; filled in by the queue when empty
+    #: What the engine would have decided outside watch mode ("retry", "block", "person").
+    would_outcome: str = ""
 
 
 @dataclass
@@ -47,6 +53,27 @@ class Resolution:
     def false_alarm(self) -> bool:
         """An overruled flag stopped correct work: the false-alarm signal."""
         return self.decision == "overrule"
+
+
+@dataclass(frozen=True)
+class FlagCounts:
+    """Flag and false-alarm counts over a queue file, one per case (its latest lines)."""
+
+    #: Flagged cases: blocked, sent to a person, or watch flags.
+    flags: int
+    #: Of those, watch flags: sent in watch mode, but the engine would have stopped them.
+    watch: int
+    #: Flagged cases a person has approved or overruled.
+    resolved: int
+    #: Resolved cases whose latest decision is overrule.
+    false_alarms: int
+    #: Of those, watch flags.
+    watch_false_alarms: int
+
+    @property
+    def false_alarm_rate(self) -> float | None:
+        """False alarms per resolved flag; None until a flag is resolved."""
+        return self.false_alarms / self.resolved if self.resolved else None
 
 
 class EscalationQueue:
@@ -75,6 +102,19 @@ class EscalationQueue:
 
     def resolutions(self) -> list[Resolution]:
         return [Resolution(**fields) for kind, fields in self._lines() if kind == "resolution"]
+
+    def counts(self) -> FlagCounts:
+        """Count flags and false alarms in the queue file."""
+        kinds = {item.case: item.outcome for item in self.items()}
+        latest = {r.case: r for r in self.resolutions() if r.case in kinds}
+        overruled = [case for case, r in latest.items() if r.false_alarm]
+        return FlagCounts(
+            flags=len(kinds),
+            watch=sum(kind == "watch" for kind in kinds.values()),
+            resolved=len(latest),
+            false_alarms=len(overruled),
+            watch_false_alarms=sum(kinds[case] == "watch" for case in overruled),
+        )
 
     def _now(self) -> str:
         return datetime.fromtimestamp(self._clock(), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

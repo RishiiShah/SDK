@@ -4,11 +4,17 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent / "examples"))
 
+import quickstart  # noqa: E402
 import refund_bot  # noqa: E402
 import strict_answer  # noqa: E402
+import tool_calls  # noqa: E402
 from gatework.case import Outcome  # noqa: E402
+from gatework.engines.memory import InMemoryEngine  # noqa: E402
+from tests import fake_engine_server  # noqa: E402
 
 
 def test_eu_case_goes_to_a_person_before_the_agent_runs(tmp_path: Path) -> None:
@@ -34,3 +40,26 @@ def test_strict_example_sends_its_claims() -> None:
     result = strict_answer.main()
     assert result.outcome is Outcome.SEND
     assert result.record["attempts"][0]["claims"][0]["fact_id"] == "F1"
+
+
+def test_quickstart_runs_on_the_scripted_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GATEWORK_ENGINE", raising=False)
+    us, eu = quickstart.main()
+    assert (us.outcome, eu.outcome) == (Outcome.SEND, Outcome.PERSON)
+    assert [r.action.tool for r in us.released] == ["issue_refund"] and eu.released == ()
+
+
+def test_quickstart_runs_against_an_engine_over_grpc() -> None:
+    engine = refund_bot.script(refund_bot.script(InMemoryEngine(), "US"), "EU")
+    with fake_engine_server.serve(engine) as (target, servicer):
+        us, eu = quickstart.main(f"grpc://{target}")
+    assert (us.outcome, eu.outcome) == (Outcome.SEND, Outcome.PERSON)
+    assert set(servicer.seen_tenants) == {"demo"}
+
+
+def test_tool_calling_example_holds_the_refund_until_send() -> None:
+    result = tool_calls.main()
+    assert result.outcome is Outcome.SEND
+    assert result.reply is not None and "held" in result.reply
+    assert [r.action.tool for r in result.released] == ["issue_refund"]
+    assert result.record["attempts"][0]["lookups"][0]["tool"] == "get_order"

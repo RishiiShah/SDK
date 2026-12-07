@@ -1,5 +1,6 @@
 """Tool wrapper: lookups run and are recorded; actions are held with ids."""
 
+import json
 from typing import Any
 
 import pytest
@@ -35,7 +36,13 @@ def test_actions_are_held_with_sequential_ids() -> None:
     tools = box()
     first = tools.call("issue_refund", "1", 5)
     tools.call("issue_refund", order_id="2", amount=6)
-    assert first["status"] == "held" and first["action_id"] == "A1"
+    assert first == {
+        "status": "held",
+        "action_id": "A1",
+        "tool": "issue_refund",
+        "args": {"order_id": "1", "amount": 5},
+        "note": "runs only after the check passes",
+    }
     assert [(a.id, a.args) for a in tools.held] == [
         ("A1", {"order_id": "1", "amount": 5}),
         ("A2", {"order_id": "2", "amount": 6}),
@@ -49,6 +56,16 @@ def test_unknown_tool_and_bad_arguments_fail_before_anything_is_held() -> None:
     with pytest.raises(TypeError):
         tools.call("issue_refund", "1")
     assert tools.held == []
+
+
+def test_model_tool_calls_take_json_text_or_a_mapping_and_answer_json() -> None:
+    tools = box()
+    looked = tools.run_tool_call("read", '{"order_id": "1"}')
+    held = tools.run_tool_call("issue_refund", {"order_id": "1", "amount": 5})
+    assert json.loads(looked) == {"id": "1", "full": False}
+    assert json.loads(held)["status"] == "held" and len(tools.held) == 1
+    with pytest.raises(TypeError, match="JSON object"):
+        tools.run_tool_call("read", "[1]")
 
 
 def test_run_held_passes_a_copy_of_the_arguments() -> None:
