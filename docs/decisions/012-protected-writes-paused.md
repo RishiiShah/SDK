@@ -1,6 +1,6 @@
 # 012: Pause new work on protected writes
 
-- Status: accepted (approved by user, 2026-12-05)
+- Status: superseded by 015 (protected writes restart as the action hold, 2026-12-06)
 - Date: 2026-12-05
 
 ## Context

@@ -1,7 +1,8 @@
 """Optional OpenTelemetry export (Requirement 4.3). Install with ``pip install 'gatework[otel]'``.
 
-Each trace record becomes one span named ``gatework.step <step>``, as long as the step took
-(``timing_ms``), ending when the record is exported. The JSONL trace stays the audit record.
+Each case record becomes one span named ``gatework.case <workflow>``, as long as the case took
+(``timings.total_ms``), ending when the record is exported. The JSONL trace stays the audit
+record.
 """
 
 from __future__ import annotations
@@ -13,18 +14,12 @@ from typing import Any
 from gatework import __version__
 
 _SCALARS = {
-    "run": "gatework.run",
+    "case": "gatework.case",
     "workflow": "gatework.workflow",
-    "step": "gatework.step",
+    "rule_book": "gatework.rule_book",
     "outcome": "gatework.outcome",
-    "rubric": "gatework.rubric",
-    "sufficiency": "gatework.sufficiency",
-    "blocking": "gatework.blocking",
-    "advisory": "gatework.advisory",
-    "would_block": "gatework.would_block",
-    "next": "gatework.next",
+    "would_outcome": "gatework.would_outcome",
     "input_hash": "gatework.input_hash",
-    "sufficiency_ms": "gatework.sufficiency_ms",
 }
 
 
@@ -49,16 +44,17 @@ class OpenTelemetryExporter:
             name: record[key] for key, name in _SCALARS.items() if record.get(key) is not None
         }
         attributes["gatework.attempts"] = len(record.get("attempts") or [])
-        if record.get("missing"):
-            attributes["gatework.missing"] = tuple(str(m) for m in record["missing"])
-        if record.get("timing_ms") is not None:
-            attributes["gatework.timing_ms"] = float(record["timing_ms"])
+        attributes["gatework.actions_run"] = len(record.get("actions_run") or [])
+        timings = record.get("timings") or {}
+        for key in ("total_ms", "added_ms"):
+            if timings.get(key) is not None:
+                attributes[f"gatework.{key}"] = float(timings[key])
 
         end = self._clock_ns()
-        start = end - int(float(record.get("timing_ms") or 0.0) * 1_000_000)
+        start = end - int(float(timings.get("total_ms") or 0.0) * 1_000_000)
         span = self._tracer.start_span(
-            f"gatework.step {record.get('step', '?')}", start_time=start, attributes=attributes
+            f"gatework.case {record.get('workflow', '?')}", start_time=start, attributes=attributes
         )
-        if record.get("outcome") == "escalate":
-            span.set_status(self._status(self._error, "escalated to a human"))
+        if record.get("outcome") in ("block", "person"):
+            span.set_status(self._status(self._error, f"case outcome: {record['outcome']}"))
         span.end(end_time=end)

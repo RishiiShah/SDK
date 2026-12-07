@@ -1,183 +1,97 @@
-"""Workflow: named steps, run in the order they are declared, and the run loop.
+"""Workflow: one case per request, checked by the engine before anything goes out.
 
-Per step: sufficiency check (before the model acts), then agent call, then gate. Every step
-appends one record to the trace.
+1. The engine builds a fact sheet for the request.
+2. The agent runs with the sheet. Its lookups run and are recorded; its actions are held.
+3. The engine checks the reply, lookups, held actions and strict-mode claims in one call.
+4. The SDK acts on the engine's outcome: send (run held actions, return the reply), retry (run
+   the agent again with the engine's reasons), block or person (queue for a person). The engine
+   decides; this module never re-decides.
+5. One record per case goes to the trace.
+
+Hard line: if the engine cannot be reached or errors at any step, held actions never run and the
+case goes to a person.
 """
 
 from __future__ import annotations
 
 import copy
+import dataclasses
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel
-
-from gatework.bundle import Bundle
-from gatework.citations import CitationResult, check_citations
-from gatework.evidence import (
-    EngineClient,
-    EngineUnavailableError,
-    EvidenceItem,
-    ReadMode,
-    RecordingEngine,
-    StrictEngineClient,
-    UnsupportedCapabilityError,
-    Verdict,
-)
-from gatework.gate import Gate, GateDecision, ToolCallDecision
+from gatework.actions import Release, Tool, ToolBox, run_held, tool_table
+from gatework.case import CaseResult, Claim, FactSheet, ItemStatus, Outcome
+from gatework.evidence import CaseEngineClient
 from gatework.queue import EscalationItem, EscalationQueue
-from gatework.rules import Rule, ToolCall
+from gatework.strict import Reply
 from gatework.trace import Trace, input_hash
 
-RunStatus = Literal["completed", "escalated"]
+__all__ = ["Agent", "AgentRequest", "RunResult", "Workflow"]
 
-
-class ToolCallRefused(Exception):  # noqa: N818  (reads better at call sites than ...Error)
-    """A pre-call rule refused the tool call, so the tool did not run."""
-
-    def __init__(self, reason: str, action: str) -> None:
-        super().__init__(reason)
-        self.reason = reason
-        self.action = action  # "block" or "escalate"
+# A safety stop, not a policy: the engine enforces max_retries by answering PERSON. This only
+# ends a loop if an engine kept answering RETRY forever.
+_MAX_ATTEMPTS = 10
 
 
 @dataclass(frozen=True)
 class AgentRequest:
-    step: str
+    case_id: str
     task: str
     context: dict[str, Any]
+    #: The engine's fact sheet: ``sheet.rendered`` is prompt text, ``sheet.facts`` numbered facts.
+    sheet: FactSheet
+    #: 1-based.
     attempt: int
-    feedback: str | None  # reason the previous attempt was rejected
-    verdict: Verdict | None  # sufficiency verdict for this step, if any
-    # Call before executing a tool. Runs the step's pre-call rules (Requirement 2.8).
-    check_tool_call: Callable[[str, dict[str, Any]], ToolCallDecision] = field(
-        default=lambda name, args: ToolCallDecision(True, "allow")
-    )
-    #: The verdict's evidence, numbered for citation (``{E1.total}``); None without sufficiency.
-    bundle: Bundle | None = None
+    #: Why the engine sent the previous attempt back; empty on the first attempt.
+    reasons: tuple[str, ...]
+    #: Call tools through this: lookups run and are recorded, actions are held until checked.
+    tools: ToolBox
 
 
-Agent = Callable[[AgentRequest], Any]
-
-
-@dataclass
-class Step:
-    name: str
-    output: type[BaseModel] | None = None
-    rules: tuple[Rule, ...] = ()
-    pre_rules: tuple[Rule, ...] = ()
-    sufficiency: str | None = None
-    #: Rubric whose `outputs` checks judge this step's output (engine-side).
-    output_rubric: str | None = None
-    max_retries: int = 0
-    protected: bool = False
-    commit: Callable[[Release], dict[str, Any] | None] | None = None
-    #: Output field holding free text whose facts must cite the bundle (see gatework.citations).
-    cite: str | None = None
-
-
-@dataclass(frozen=True)
-class Release:
-    """What a protected step hands to its commit callback after the post-check passed.
-
-    ``operation_id`` (default ``"<run_id>:<step>"``) is the idempotency key for the write. It is
-    only stable across retries when the caller passes the same ``run_id``; a generated run id is
-    new on every run, so a retry without one is a new operation.
-    """
-
-    run_id: str
-    step: str
-    value: BaseModel
-    scope: Mapping[str, Any]
-    rubric_ref: str
-    operation_id: str = ""
-
-    def __post_init__(self) -> None:
-        if not self.operation_id:
-            object.__setattr__(self, "operation_id", f"{self.run_id}:{self.step}")
+#: An agent returns the reply text, or a :class:`~gatework.strict.Reply` with strict-mode claims.
+Agent = Callable[[AgentRequest], "str | Reply"]
 
 
 @dataclass
 class RunResult:
-    run_id: str
-    status: RunStatus
-    outputs: dict[str, BaseModel] = field(default_factory=dict)
-    reason: str | None = None
-    trace: Trace = field(default_factory=Trace)
-    released: dict[str, Release] = field(default_factory=dict)
+    case_id: str
+    #: SEND, BLOCK or PERSON.
+    outcome: Outcome
+    #: The reply to send; None unless the outcome is SEND.
+    reply: str | None = None
+    reason: str = ""
+    #: What the engine would have decided outside watch mode (equals ``outcome`` when not watching).
+    would_outcome: Outcome = Outcome.UNSPECIFIED
+    released: tuple[Release, ...] = ()
+    #: The case record, as written to the trace.
+    record: dict[str, Any] = field(default_factory=dict)
 
 
-def _is_pinned(ref: str) -> bool:
-    rubric_id, sep, version = ref.partition("@")
-    return bool(sep and rubric_id.strip() and version.strip())
-
-
-def _apply_output_check(
-    decision: GateDecision,
-    judged: str,
-    reason: str,
-    blocking: bool,
-    *,
-    warn: bool,
-    attempt: int,
-    max_retries: int,
-) -> GateDecision:
-    """Fold the engine's output judgement into the gate decision. Uncertified rubrics and warn mode
-    record without enforcing."""
-    if judged == "pass":
-        return decision
-    if not blocking or warn:
-        return GateDecision(
-            "allow", decision.reason, decision.value, decision.rule_results, would_block=True
-        )
-    if judged == "escalate":
-        return GateDecision("escalate", reason, decision.value, decision.rule_results)
-    if attempt < max_retries:
-        return GateDecision("retry", reason, decision.value, decision.rule_results)
-    return GateDecision(
-        "escalate", f"retries exhausted: {reason}", decision.value, decision.rule_results
+def _reasons(result: CaseResult) -> tuple[str, ...]:
+    reasons = tuple(
+        item.reason for item in result.items if item.status is not ItemStatus.OK and item.reason
     )
+    return reasons or ((result.reason,) if result.reason else ())
 
 
-def _unaudited_evidence(evidence: Sequence[EvidenceItem]) -> str | None:
-    """Why a protected release cannot be audited, or None. An engine that does not report what the
-    post-check read, how it read it, or a digest of it cannot authorize a release."""
-    if not evidence:
-        return "the post-check reported no evidence"
-    for item in evidence:
-        if item.read_mode is not ReadMode.AUTHORITATIVE:
-            return f"post-check evidence from {item.source} was not read authoritatively"
-        if not item.reference:
-            return f"post-check evidence from {item.source} has no digest"
-    return None
+def _problems(result: CaseResult | None) -> list[dict[str, Any]]:
+    if result is None:
+        return []
+    return [dataclasses.asdict(item) for item in result.items if item.status is not ItemStatus.OK]
 
 
-def _escalation_evidence(record: dict[str, Any]) -> list[Any]:
-    """What a human needs to see: the missing items, or the evidence the escalating rule cited."""
-    if record["sufficiency"] == "insufficient" and record["missing"]:
-        return list(record["missing"])
-    evidence: list[Any] = []
-    if record["attempts"]:
-        for result in record["attempts"][-1]["rule_results"]:
-            if result["outcome"] != "pass":
-                evidence.extend(result["evidence"])
-    return evidence
-
-
-def _refusal_attempt(attempt: int, output: Any, action: str, reason: str) -> dict[str, Any]:
-    """Attempt entry for a step ended by a tool-call refusal. No output rule ran on it."""
+def _check_record(
+    reply: str, toolbox: ToolBox | None, claims: Sequence[Claim], attempt: int
+) -> dict[str, Any]:
     return {
         "attempt": attempt,
-        "output": output,
-        "action": action,
-        "reason": reason,
-        "would_block": False,
-        "rule_results": [],
-        "evidence_reads": [],
+        "reply": reply,
+        "lookups": [dataclasses.asdict(x) for x in toolbox.lookups] if toolbox else [],
+        "actions": [dataclasses.asdict(x) for x in toolbox.held] if toolbox else [],
+        "claims": [dataclasses.asdict(x) for x in claims],
     }
 
 
@@ -186,82 +100,24 @@ class Workflow:
         self,
         name: str,
         *,
-        engine: EngineClient | None = None,
-        warn_mode: bool = False,
+        engine: CaseEngineClient,
+        rule_book: str,
+        tools: Sequence[Tool] = (),
+        tenant: str = "default",
         escalation_queue: EscalationQueue | None = None,
+        trace: Trace | None = None,
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
+        if not rule_book.strip():
+            raise ValueError("rule_book must name the workflow's rule book")
         self.name = name
         self._engine = engine
+        self._rule_book = rule_book
+        self._tools = tool_table(tools)
+        self._tenant = tenant
         self._queue = escalation_queue
-        self._warn_mode = warn_mode
+        self._trace = trace
         self._clock = clock
-        self._steps: dict[str, Step] = {}
-
-    # --- definition -----------------------------------------------------------------
-
-    def step(
-        self,
-        name: str,
-        *,
-        output: type[BaseModel] | None = None,
-        rules: Sequence[Rule] = (),
-        pre_rules: Sequence[Rule] = (),
-        sufficiency: str | None = None,
-        output_rubric: str | None = None,
-        max_retries: int = 0,
-        protected: bool = False,
-        commit: Callable[[Release], dict[str, Any] | None] | None = None,
-        cite: str | None = None,
-    ) -> None:
-        if name in self._steps:
-            raise ValueError(f"duplicate step name: {name}")
-        if max_retries < 0:
-            raise ValueError("max_retries must be >= 0")
-        if output_rubric is not None and output is None:
-            raise ValueError("output_rubric needs an output contract to judge")
-        if commit is not None and not protected:
-            raise ValueError("commit needs protected=True")
-        if cite is not None:
-            if output is None or sufficiency is None:
-                raise ValueError("cite needs an output contract and sufficiency= for the evidence")
-            if cite not in output.model_fields:
-                raise ValueError(f"cite names {cite!r}, which {output.__name__} does not declare")
-        if protected:
-            self._check_protected(name, output, sufficiency, output_rubric)
-        self._steps[name] = Step(
-            name,
-            output,
-            tuple(rules),
-            tuple(pre_rules),
-            sufficiency,
-            output_rubric,
-            max_retries,
-            protected,
-            commit,
-            cite,
-        )
-
-    def _check_protected(
-        self,
-        name: str,
-        output: type[BaseModel] | None,
-        sufficiency: str | None,
-        output_rubric: str | None,
-    ) -> None:
-        if sufficiency is None or output_rubric is None or output is None:
-            raise ValueError(f"protected step {name!r} needs sufficiency, output_rubric and output")
-        for ref in (sufficiency, output_rubric):
-            if not _is_pinned(ref):
-                raise ValueError(f"protected step {name!r}: {ref!r} must be pinned as id@version")
-        if self._warn_mode:
-            raise ValueError(f"protected step {name!r} cannot run in warn mode")
-        if not isinstance(self._engine, StrictEngineClient):
-            raise ValueError(
-                f"protected step {name!r} needs an engine with strict reads and checks"
-            )
-
-    # --- execution ------------------------------------------------------------------
 
     def run(
         self,
@@ -269,357 +125,167 @@ class Workflow:
         task: str,
         *,
         context: dict[str, Any] | None = None,
-        run_id: str | None = None,
-        trace: Trace | None = None,
+        case_id: str | None = None,
+        as_of_unix_ms: int = 0,
     ) -> RunResult:
-        if not self._steps:
-            raise ValueError("workflow has no steps")
-        if self._engine is None and any(
-            s.sufficiency or s.output_rubric for s in self._steps.values()
-        ):
-            raise ValueError(
-                "a step declares sufficiency or output_rubric but the workflow has no engine"
-            )
-
-        # Authoritative scope: agent edits to request.context must not reach checks or trace.
-        ctx = copy.deepcopy(context or {})
-        result = RunResult(
-            run_id=run_id or f"r_{uuid.uuid4().hex}", status="completed", trace=trace or Trace()
-        )
-        recorder = RecordingEngine(self._engine) if self._engine is not None else None
-        gate = Gate(recorder, warn_mode=self._warn_mode)
-        strict = (
-            RecordingEngine(self._engine, read_mode=ReadMode.AUTHORITATIVE)
-            if self._engine is not None
-            else None
-        )
-        strict_gate = Gate(strict)
-
-        steps = list(self._steps.values())
-        for index, step in enumerate(steps):
-            record, terminal, value = self._run_step(
-                step, agent, task, ctx, result, gate, recorder, strict_gate, strict
-            )
-            if value is not None:
-                result.outputs[step.name] = value
-            if terminal is not None:
-                record["next"] = terminal
-                result.trace.append(record)
-                if terminal == "escalate" and self._queue is not None:
-                    self._queue.append(
-                        EscalationItem(
-                            run=result.run_id,
-                            workflow=self.name,
-                            step=step.name,
-                            reason=result.reason or "escalated",
-                            evidence=_escalation_evidence(record),
-                        )
-                    )
-                return result
-            record["next"] = steps[index + 1].name if index + 1 < len(steps) else "end"
-            result.trace.append(record)
-        return result
-
-    def _run_step(
-        self,
-        step: Step,
-        agent: Agent,
-        task: str,
-        ctx: dict[str, Any],
-        result: RunResult,
-        gate: Gate,
-        recorder: RecordingEngine | None,
-        strict_gate: Gate,
-        strict: RecordingEngine | None,
-    ) -> tuple[dict[str, Any], str | None, BaseModel | None]:
-        """Run one step. Returns (trace record, terminal outcome or None, validated output)."""
+        """Run one case. ``case_id`` defaults to a new id; pass a stable one so held actions get
+        stable operation ids."""
         started = self._clock()
+        # Authoritative scope: agent edits to request.context must not reach the engine or record.
+        ctx = copy.deepcopy(context or {})
+        case = case_id or f"c_{uuid.uuid4().hex}"
+        timings = {"sheet_ms": 0.0, "check_ms": 0.0, "agent_ms": 0.0, "actions_ms": 0.0}
         record: dict[str, Any] = {
-            "run": result.run_id,
+            "case": case,
             "workflow": self.name,
-            "step": step.name,
+            "tenant": self._tenant,
+            "rule_book": self._rule_book,
+            "request": {"task": task, "context": copy.deepcopy(ctx)},
             "input_hash": input_hash({"task": task, "context": ctx}),
-            "rubric": step.sufficiency,
-            "sufficiency": None,
-            "missing": [],
-            "blocking": None,
-            "advisory": False,
-            "would_block": False,
-            "evidence": [],
+            "sheet": None,
+            "precheck": None,
             "attempts": [],
-            "tool_calls": [],
-            "outcome": "allow",
-            "next": None,
+            "actions_run": [],
         }
+        would = Outcome.UNSPECIFIED
+        last: CaseResult | None = None
+
+        def ms(since: float) -> float:
+            return round((self._clock() - since) * 1000, 3)
 
         def finish(
-            terminal: str | None, reason: str | None, value: BaseModel | None = None
-        ) -> tuple[dict[str, Any], str | None, BaseModel | None]:
-            record["timing_ms"] = round((self._clock() - started) * 1000, 3)
-            if reason is not None:
-                result.reason = reason
-            if terminal == "escalate":
-                result.status = "escalated"
-                record["outcome"] = "escalate"
-            return record, terminal, value
-
-        verdict: Verdict | None = None
-        if step.sufficiency is not None:
-            assert recorder is not None  # checked in run()
-            call_started = self._clock()
-            try:
-                verdict = recorder.check_sufficiency(step.sufficiency, ctx)
-                record["sufficiency_ms"] = round((self._clock() - call_started) * 1000, 3)
-            except EngineUnavailableError as exc:
-                record["sufficiency"] = "unavailable"
-                return finish("escalate", f"engine unavailable: {exc}")
-
-            record["sufficiency"] = verdict.status
-            record["missing"] = [str(m) for m in verdict.missing]
-            if verdict.warnings:
-                record["warnings"] = [str(m) for m in verdict.warnings]
-            record["blocking"] = verdict.blocking
-            record["evidence"] = [e.to_trace() for e in verdict.evidence]
-            if verdict.rubric_version:
-                record["rubric"] = verdict.rubric_ref
-
-            if verdict.status == "insufficient":
-                if verdict.blocking and self._warn_mode:
-                    # Warn mode: report what enforcement would have done, then carry on.
-                    record["would_block"] = True
-                elif verdict.blocking:
-                    # Missing key facts always go to a person; the model never guesses past them.
-                    reason = "insufficient context: " + "; ".join(str(m) for m in verdict.missing)
-                    return finish("escalate", reason)
-                else:
-                    record["advisory"] = True  # uncertified rubric: reported, never blocks
-
-        if step.output is None:
-            return finish(None, None)
-        bundle = Bundle.from_verdict(verdict) if verdict is not None else None
-
-        # Protected attempts judge against authoritative reads; everything else keeps the cache.
-        post_gate, post_recorder = (strict_gate, strict) if step.protected else (gate, recorder)
-        feedback: str | None = None
-        value: BaseModel | None = None
-        attempt = 0
-        while True:
-            tool_escalation: list[str] = []
-
-            def check_tool_call(
-                tool: str, args: dict[str, Any], _esc: list[str] = tool_escalation
-            ) -> ToolCallDecision:
-                decision = gate.check_tool_call(ToolCall(tool, args), step.pre_rules)
-                record["tool_calls"].append(
-                    {
-                        "tool": tool,
-                        "args": args,
-                        "action": decision.action,
-                        "reason": decision.reason,
-                        "rule": decision.rule,
-                        "would_block": decision.would_block,
-                    }
-                )
-                if decision.action == "escalate" and decision.reason:
-                    _esc.append(decision.reason)
-                return decision
-
-            request = AgentRequest(
-                step.name,
-                task,
-                copy.deepcopy(ctx),
-                attempt,
-                feedback,
-                verdict,
-                check_tool_call,
-                bundle,
+            outcome: Outcome,
+            reason: str,
+            reply: str | None = None,
+            released: tuple[Release, ...] = (),
+        ) -> RunResult:
+            # A watch-mode pre-check that would have stopped the case outranks later attempts.
+            final_would: Outcome
+            if would not in (Outcome.UNSPECIFIED, Outcome.SEND):
+                final_would = would
+            elif last is not None and last.would_outcome is not Outcome.UNSPECIFIED:
+                final_would = last.would_outcome
+            else:
+                final_would = outcome
+            timings["total_ms"] = ms(started)
+            # Time the check adds to the agent's own work: building the sheet plus the checks.
+            timings["added_ms"] = round(timings["sheet_ms"] + timings["check_ms"], 3)
+            record.update(
+                outcome=outcome.value,
+                would_outcome=final_would.value,
+                reason=reason,
+                reply=reply,
+                timings=dict(timings),
             )
+            if self._trace is not None:
+                self._trace.append(record)
+            if outcome is not Outcome.SEND and self._queue is not None:
+                self._queue.append(
+                    EscalationItem(
+                        case=case,
+                        workflow=self.name,
+                        outcome=outcome.value,
+                        reason=reason,
+                        items=_problems(last),
+                    )
+                )
+            return RunResult(case, outcome, reply, reason, final_would, released, record)
+
+        def check(
+            reply: str, toolbox: ToolBox | None, claims: Sequence[Claim], attempt: int
+        ) -> tuple[dict[str, Any], CaseResult | None]:
+            entry = _check_record(reply, toolbox, claims, attempt)
+            began = self._clock()
+            try:
+                result = self._engine.check_case(
+                    self._tenant,
+                    sheet,
+                    reply,
+                    toolbox.lookups if toolbox else [],
+                    toolbox.held if toolbox else [],
+                    claims,
+                    attempt,
+                )
+            except Exception as exc:
+                entry["error"] = f"{type(exc).__name__}: {exc}"
+                return entry, None
+            finally:
+                spent = ms(began)
+                entry["check_ms"] = spent
+                timings["check_ms"] += spent
+            entry["result"] = result.to_record()
+            return entry, result
+
+        began = self._clock()
+        try:
+            sheet = self._engine.build_fact_sheet(
+                self._tenant, self._rule_book, copy.deepcopy(ctx), as_of_unix_ms
+            )
+        except Exception as exc:
+            timings["sheet_ms"] = ms(began)
+            record["sheet_error"] = f"{type(exc).__name__}: {exc}"
+            return finish(Outcome.PERSON, f"engine error building the fact sheet: {exc}")
+        timings["sheet_ms"] = ms(began)
+        record["sheet"] = sheet.to_record()
+
+        if not sheet.sufficient:
+            # The agent does not run on an insufficient sheet unless the engine, in watch mode,
+            # lets the case through. Ask the engine instead of deciding here.
+            entry, pre = check("", None, (), 1)
+            record["precheck"] = entry
+            if pre is None:
+                return finish(Outcome.PERSON, f"engine error checking the case: {entry['error']}")
+            last = pre
+            if pre.outcome is not Outcome.SEND:
+                return finish(_final(pre.outcome), pre.reason or "the fact sheet is not sufficient")
+            would = pre.would_outcome
+
+        reasons: tuple[str, ...] = ()
+        for attempt in range(1, _MAX_ATTEMPTS + 1):
+            toolbox = ToolBox(self._tools)
+            request = AgentRequest(case, task, copy.deepcopy(ctx), sheet, attempt, reasons, toolbox)
+            began = self._clock()
             try:
                 raw = agent(request)
-            except ToolCallRefused as refused:
-                # No "blocked" status exists: a Block the step cannot retry ends as "escalate".
-                record["attempts"].append(
-                    _refusal_attempt(attempt, None, refused.action, refused.reason)
-                )
-                return finish("escalate", refused.reason)
-            if tool_escalation:
-                record["attempts"].append(
-                    _refusal_attempt(attempt, raw, "escalate", tool_escalation[0])
-                )
-                return finish("escalate", tool_escalation[0])
-            if post_recorder is not None:
-                post_recorder.reset()
-            try:
-                decision = post_gate.evaluate(
-                    step.output, raw, step.rules, attempt=attempt, max_retries=step.max_retries
-                )
-            except UnsupportedCapabilityError as exc:
-                decision = GateDecision("escalate", f"unsupported capability: {exc}")
-            cited: CitationResult | None = None
-            if (
-                step.cite is not None
-                and bundle is not None
-                and decision.action == "allow"
-                and decision.value is not None
-            ):
-                cited = check_citations(
-                    str(getattr(decision.value, step.cite)), bundle, known=ctx.values()
-                )
-                # The answer the caller gets carries the evidence values, never the agent's typing.
-                filled = decision.value.model_copy(update={step.cite: cited.text})
-                decision = GateDecision(
-                    decision.action,
-                    decision.reason,
-                    filled,
-                    decision.rule_results,
-                    decision.would_block,
-                )
-                if not cited.ok and not decision.would_block:
-                    decision = _apply_output_check(
-                        decision,
-                        "block",
-                        "citation check: " + "; ".join(cited.problems),
-                        True,
-                        warn=self._warn_mode,
-                        attempt=attempt,
-                        max_retries=step.max_retries,
-                    )
-            output_check: dict[str, Any] | None = None
-            if (
-                step.output_rubric is not None
-                and decision.action == "allow"
-                and not decision.would_block
-            ):
-                assert post_recorder is not None  # checked in run()
-                try:
-                    judged = post_recorder.evaluate_output(
-                        step.output_rubric,
-                        ctx,
-                        decision.value.model_dump(mode="json"),  # type: ignore[union-attr]
-                        verification="strict" if step.protected else "legacy",
-                    )
-                except UnsupportedCapabilityError as exc:
-                    decision = GateDecision(
-                        "escalate",
-                        f"unsupported capability: {exc}",
-                        decision.value,
-                        decision.rule_results,
-                    )
-                except EngineUnavailableError as exc:
-                    decision = GateDecision(
-                        "escalate",
-                        f"engine unavailable: {exc}",
-                        decision.value,
-                        decision.rule_results,
-                    )
-                else:
-                    output_check = {
-                        "decision": judged.decision,
-                        "reason": judged.reason,
-                        "check": judged.check,
-                        "rubric": judged.rubric_ref,
-                        "blocking": judged.blocking,
-                    }
-                    if judged.warnings:
-                        output_check["warnings"] = [str(m) for m in judged.warnings]
-                    if step.protected:  # legacy traces keep their exact shape
-                        output_check.update(
-                            verification=judged.verification,
-                            evidence=[e.to_trace(audit=True) for e in judged.evidence],
-                            missing=[str(m) for m in judged.missing],
-                        )
-                    decision = _apply_output_check(
-                        decision,
-                        judged.decision,
-                        judged.reason,
-                        judged.blocking or step.protected,
-                        warn=self._warn_mode,
-                        attempt=attempt,
-                        max_retries=step.max_retries,
-                    )
-                    if step.protected and judged.verification != "strict":
-                        decision = GateDecision(
-                            "escalate",
-                            f"unsupported capability: verification {judged.verification!r}",
-                            decision.value,
-                            decision.rule_results,
-                        )
-                    elif (
-                        step.protected
-                        and verdict is not None
-                        and step.sufficiency == step.output_rubric
-                        and judged.rubric_ref != verdict.rubric_ref
-                    ):
-                        # Same label, different content: the policy changed during the run.
-                        decision = GateDecision(
-                            "escalate",
-                            f"policy changed during the run: pre-check {verdict.rubric_ref}, "
-                            f"post-check {judged.rubric_ref}",
-                            decision.value,
-                            decision.rule_results,
-                        )
-                    elif step.protected and decision.action == "allow":
-                        gap = _unaudited_evidence(judged.evidence)
-                        if gap is not None:
-                            decision = GateDecision(
-                                "escalate",
-                                f"unsupported capability: {gap}",
-                                decision.value,
-                                decision.rule_results,
-                            )
-            record["attempts"].append(
-                {
-                    "attempt": attempt,
-                    "output": raw,
-                    "action": decision.action,
-                    "reason": decision.reason,
-                    "would_block": decision.would_block,
-                    "rule_results": [
-                        {
-                            "rule": r.rule,
-                            "outcome": r.outcome,
-                            "reason": r.reason,
-                            "evidence": list(r.evidence),
-                        }
-                        for r in decision.rule_results
-                    ],
-                    "evidence_reads": list(post_recorder.reads)
-                    if post_recorder is not None
-                    else [],
-                    **({"output_check": output_check} if output_check is not None else {}),
-                    **({"citations": cited.to_trace()} if cited is not None else {}),
-                }
-            )
-            if step.protected and decision.action == "allow":
-                assert decision.value is not None and step.output_rubric is not None
-                release = Release(
-                    result.run_id,
-                    step.name,
-                    decision.value,
-                    # Deep copy: a commit callback must not reach the scope later steps check.
-                    MappingProxyType(copy.deepcopy(ctx)),
-                    step.output_rubric,
-                )
-                if step.commit is not None:
-                    # Never retried: a commit that raised may already have changed state.
-                    try:
-                        receipt = step.commit(release)
-                    except Exception as exc:
-                        record["attempts"][-1]["execution"] = {
-                            "status": "failed",
-                            "error": f"{type(exc).__name__}: {exc}",
-                        }
-                        return finish("escalate", f"commit failed: {exc}")
-                    record["attempts"][-1]["execution"] = {
-                        "status": "committed",
-                        "receipt": receipt,
-                    }
-                result.released[step.name] = release
-            if decision.action == "retry":
-                feedback = decision.reason
-                attempt += 1
+            except Exception as exc:
+                timings["agent_ms"] += ms(began)
+                entry = _check_record("", toolbox, (), attempt)
+                entry["agent_error"] = f"{type(exc).__name__}: {exc}"
+                record["attempts"].append(entry)
+                return finish(Outcome.PERSON, f"agent failed: {exc}")
+            timings["agent_ms"] += ms(began)
+            if isinstance(raw, Reply):
+                reply, claims = raw.text, raw.claims
+            elif isinstance(raw, str):
+                reply, claims = raw, ()
+            else:
+                entry = _check_record("", toolbox, (), attempt)
+                entry["agent_error"] = f"agent returned {type(raw).__name__}, not str or Reply"
+                record["attempts"].append(entry)
+                return finish(Outcome.PERSON, entry["agent_error"])
+
+            entry, result = check(reply, toolbox, claims, attempt)
+            record["attempts"].append(entry)
+            if result is None:
+                return finish(Outcome.PERSON, f"engine error checking the case: {entry['error']}")
+            last = result
+
+            if result.outcome is Outcome.SEND:
+                began = self._clock()
+                ran = run_held(case, toolbox.held, self._tools)
+                timings["actions_ms"] = ms(began)
+                record["actions_run"] = ran.log
+                if ran.error is not None:
+                    return finish(Outcome.PERSON, ran.error, released=tuple(ran.released))
+                return finish(Outcome.SEND, result.reason, reply, tuple(ran.released))
+            if result.outcome is Outcome.RETRY:
+                reasons = _reasons(result)
                 continue
-            if decision.action == "escalate":
-                return finish("escalate", decision.reason)
-            value = decision.value
-            return finish(None, None, value)
+            return finish(_final(result.outcome), result.reason or result.outcome.value)
+        return finish(Outcome.PERSON, f"the engine asked for more than {_MAX_ATTEMPTS} attempts")
+
+
+def _final(outcome: Outcome) -> Outcome:
+    # BLOCK stays BLOCK; anything else that is not SEND (PERSON, an unexpected RETRY on the
+    # pre-check, an unspecified outcome) goes to a person, never through.
+    return Outcome.BLOCK if outcome is Outcome.BLOCK else Outcome.PERSON

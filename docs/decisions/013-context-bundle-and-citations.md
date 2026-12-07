@@ -1,6 +1,6 @@
 # 013: Context bundle and citation check
 
-- Status: accepted (decided by user, 2026-12-05)
+- Status: superseded by 015 (fact sheet and strict mode, 2026-12-06)
 - Date: 2026-12-05
 
 ## Context

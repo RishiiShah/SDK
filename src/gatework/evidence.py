@@ -1,7 +1,9 @@
-"""Evidence types and the engine client Protocol.
+"""Engine client protocols, errors and the shared evidence types.
 
-Every engine implementation (in-memory, gRPC, later in-process) satisfies :class:`EngineClient`,
-so workflow code does not change between modes (Requirement 7.2).
+A workflow needs a :class:`CaseEngineClient`: the gRPC client and the scripted in-memory engine
+both satisfy it, so workflow code does not change between modes. The rubric-era types
+(``Verdict``, ``OutputVerdict``, ``EvidenceItem``, :class:`EngineClient`) remain only for the
+in-process engine until phase 4 of the reset plan.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from gatework.case import Action, CaseResult, Claim, FactSheet, Lookup
+    from gatework.engines.grpc import GrpcEngine
 
 
 class Provenance(str, Enum):
@@ -143,6 +146,9 @@ class EngineUnavailableError(EngineError):
 
 @runtime_checkable
 class EngineClient(Protocol):
+    """The old rubric calls. Only :class:`~gatework.engines.inprocess.InProcessEngine` still has
+    them; they go with it in phase 4 of the reset plan."""
+
     def check_sufficiency(self, rubric_ref: str, context: dict[str, Any]) -> Verdict: ...
 
     def evaluate_output(
@@ -160,18 +166,9 @@ class EngineClient(Protocol):
 
 
 @runtime_checkable
-class StrictEngineClient(EngineClient, Protocol):
-    """An engine that can read a record from the system of record, bypassing any cache."""
-
-    def read(self, source: str, key: dict[str, Any], *, mode: ReadMode) -> EvidenceItem | None: ...
-
-
-@runtime_checkable
-class CaseEngineClient(EngineClient, Protocol):
-    """An engine with the fact sheet and case check calls (phase 1 contract).
-
-    A separate protocol so engines without these calls still satisfy :class:`EngineClient`.
-    """
+class CaseEngineClient(Protocol):
+    """An engine with the fact sheet and case check calls, which a :class:`~gatework.Workflow`
+    needs."""
 
     def build_fact_sheet(
         self,
@@ -193,77 +190,7 @@ class CaseEngineClient(EngineClient, Protocol):
     ) -> CaseResult: ...
 
 
-class RecordingEngine:
-    """Wraps an engine and records every evidence read so it can go into the trace."""
-
-    def __init__(self, inner: EngineClient, *, read_mode: ReadMode = ReadMode.CACHED) -> None:
-        self._inner = inner
-        self._read_mode = read_mode
-        self.reads: list[dict[str, Any]] = []
-
-    def reset(self) -> None:
-        self.reads = []
-
-    def check_sufficiency(self, rubric_ref: str, context: dict[str, Any]) -> Verdict:
-        return self._inner.check_sufficiency(rubric_ref, context)
-
-    def evaluate_output(
-        self,
-        rubric_ref: str,
-        context: dict[str, Any],
-        output: dict[str, Any],
-        *,
-        verification: Verification = "legacy",
-    ) -> OutputVerdict:
-        if verification == "legacy":  # keeps inner engines that predate the argument working
-            return self._inner.evaluate_output(rubric_ref, context, output)
-        return self._inner.evaluate_output(rubric_ref, context, output, verification=verification)
-
-    def _read(self, source: str, key: dict[str, Any]) -> EvidenceItem | None:
-        if self._read_mode is ReadMode.CACHED:
-            return None
-        if not isinstance(self._inner, StrictEngineClient):
-            raise UnsupportedCapabilityError(
-                f"{type(self._inner).__name__} cannot do authoritative reads"
-            )
-        return self._inner.read(source, key, mode=ReadMode.AUTHORITATIVE)
-
-    def get(self, source: str, **key: Any) -> dict[str, Any] | None:
-        if self._read_mode is ReadMode.CACHED:
-            value = self._inner.get(source, **key)
-        else:
-            item = self._read(source, key)
-            value = None if item is None else dict(item.value)
-        self.reads.append(
-            {
-                "op": "get",
-                "source": source,
-                "key": deepcopy(key),
-                "found": value is not None,
-                "value": deepcopy(value),
-                "read_mode": self._read_mode.value,
-            }
-        )
-        return value
-
-    def exists(self, source: str, **key: Any) -> bool:
-        if self._read_mode is ReadMode.CACHED:
-            found = self._inner.exists(source, **key)
-        else:
-            found = self._read(source, key) is not None
-        self.reads.append(
-            {
-                "op": "exists",
-                "source": source,
-                "key": key,
-                "found": found,
-                "read_mode": self._read_mode.value,
-            }
-        )
-        return found
-
-
-def Engine(url: str, **options: Any) -> EngineClient:  # noqa: N802
+def Engine(url: str, **options: Any) -> GrpcEngine:  # noqa: N802
     """Connect to a running engine, e.g. ``Engine(url="grpc://localhost:7400")``.
 
     Options are passed to :class:`gatework.engines.grpc.GrpcEngine` (``tenant``, ``timeout``).

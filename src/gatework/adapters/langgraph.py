@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
+from gatework.strict import Reply
 from gatework.workflow import Agent, AgentRequest, Workflow
 
 
@@ -17,61 +18,56 @@ def agent_from_runnable(
     *,
     task_key: str = "task",
     context_key: str = "context",
-    feedback_key: str = "feedback",
+    sheet_key: str = "sheet",
     attempt_key: str = "attempt",
-    step_key: str = "step",
-    verdict_key: str = "verdict",
-    bundle_key: str = "bundle",
-    output_key: str = "output",
+    reasons_key: str = "reasons",
+    tools_key: str = "tools",
+    output_key: str = "reply",
 ) -> Agent:
     """Use a compiled LangGraph graph (anything with ``.invoke``) as a workflow agent.
 
-    Each attempt invokes the graph with
-    ``{task, context, feedback, attempt, step, verdict, bundle}`` and the step's output is
-    ``result[output_key]``. ``feedback`` carries the reason the previous attempt was rejected, so
-    the graph can correct itself on retry, and ``verdict`` holds the sufficiency check result
-    (including its evidence records) when the step declares ``sufficiency=``. ``bundle`` is the
-    same evidence numbered for citation (see :mod:`gatework.citations`).
+    Each attempt invokes the graph with ``{task, context, sheet, attempt, reasons, tools}``; the
+    reply is ``result[output_key]`` (text or a :class:`~gatework.strict.Reply`). ``reasons`` says
+    why the engine sent the previous attempt back. Graph nodes call tools through ``tools`` (a
+    :class:`~gatework.actions.ToolBox`) so lookups are recorded and actions are held.
 
     LangGraph silently drops state keys that are not declared on the graph's ``TypedDict``
-    schema, so a graph receives ``step``, ``verdict`` and ``bundle`` only when its state schema
-    declares them::
+    schema, so declare the ones the graph reads::
 
         class AgentState(TypedDict, total=False):
-            step: str
-            verdict: Any
-            bundle: Any
+            sheet: Any
+            reasons: Any
+            tools: Any
     """
 
-    def agent(request: AgentRequest) -> Any:
+    def agent(request: AgentRequest) -> str | Reply:
         result = runnable.invoke(
             {
                 task_key: request.task,
                 context_key: request.context,
-                feedback_key: request.feedback,
+                sheet_key: request.sheet,
                 attempt_key: request.attempt,
-                step_key: request.step,
-                verdict_key: request.verdict,
-                bundle_key: request.bundle,
+                reasons_key: request.reasons,
+                tools_key: request.tools,
             }
         )
         if output_key not in result:
             raise KeyError(
                 f"graph result has no {output_key!r} key (found: {', '.join(sorted(result))}); "
-                "set output_key to the state field holding the step output"
+                "set output_key to the state field holding the reply"
             )
-        return result[output_key]
+        reply: str | Reply = result[output_key]
+        return reply
 
     return agent
 
 
 class GateNode:
-    """A LangGraph node that runs a whole gated :class:`~gatework.Workflow`.
+    """A LangGraph node that runs one checked case through a :class:`~gatework.Workflow`.
 
     Reads ``task`` (and optional ``context``) from graph state and writes a summary under
-    ``result_key``: ``{run_id, status, reason, outputs, trace}``. ``trace`` holds the per-step
-    records written by ``trace.save`` (sufficiency, missing, evidence, and attempts). Branch on
-    ``status`` with a conditional edge to route escalations to a human.
+    ``result_key``: ``{case_id, outcome, would_outcome, reason, reply, record}``. Branch on
+    ``outcome`` ("send", "block" or "person") with a conditional edge to route cases to a person.
     """
 
     def __init__(
@@ -100,12 +96,11 @@ class GateNode:
         )
         return {
             self._result_key: {
-                "run_id": result.run_id,
-                "status": result.status,
+                "case_id": result.case_id,
+                "outcome": result.outcome.value,
+                "would_outcome": result.would_outcome.value,
                 "reason": result.reason,
-                "outputs": {
-                    name: out.model_dump(mode="json") for name, out in result.outputs.items()
-                },
-                "trace": result.trace.records,
+                "reply": result.reply,
+                "record": result.record,
             }
         }

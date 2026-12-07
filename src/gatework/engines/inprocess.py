@@ -1,8 +1,9 @@
 """In-process engine: the Rust engine as a compiled Python extension (local mode).
 
-Same :class:`gatework.evidence.EngineClient` interface as the gRPC client, so workflow code does
-not change. The extension (``gatework-engine``) is a separate, licensed wheel, so this SDK
-imports it lazily and explains what is missing if it is not installed.
+It implements the old rubric calls (:class:`gatework.evidence.EngineClient`) only, not the case
+calls a :class:`~gatework.Workflow` needs; it goes in phase 4 of the reset plan. The extension
+(``gatework-engine``) is a separate, licensed wheel, so this SDK imports it lazily and explains
+what is missing if it is not installed.
 
 This mode serves fixture data held in memory, with the same verdict logic as the server. Database
 adapters run in the server (``adapters-rubrics``); use :class:`~gatework.engines.grpc.GrpcEngine`
@@ -14,9 +15,9 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
-from gatework.engines.memory import OutputRule, Requirement
 from gatework.evidence import (
     EvidenceItem,
     MissingItem,
@@ -35,6 +36,27 @@ _INSTALL_HINT = (
     "the in-process engine needs the compiled 'gatework-engine' wheel (a separate, licensed "
     "package); install it, or use Engine(url='grpc://...') to talk to a running engine"
 )
+
+
+@dataclass(frozen=True)
+class Requirement:
+    """One piece of evidence a rubric needs. Key values may use ``{context_var}`` templates."""
+
+    source: str
+    key: dict[str, str]
+    max_age_secs: int | None = None
+    #: Top-level record keys the rubric may read; key fields are always kept. ``None`` keeps the
+    #: whole record.
+    fields: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class OutputRule:
+    """A rubric output check: CEL over `output` and `evidence` (records keyed by source)."""
+
+    check: str
+    on_fail: Literal["block", "escalate"]
+    reason: str
 
 
 def _yaml_scalar(text: str) -> str:

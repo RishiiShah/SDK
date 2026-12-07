@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from google.protobuf import json_format
+
 from gatework._proto.gatework.v1 import engine_pb2 as pb
 from gatework.evidence import MissingItem, Provenance
 
@@ -81,6 +83,17 @@ def _dumps(value: Any) -> str:
 
 def _loads(text: str) -> Any:
     return json.loads(text) if text else None
+
+
+def _to_record(message: Any) -> dict[str, Any]:
+    # Proto JSON keeps every field exactly (JSON text fields stay text), so a recorded sheet
+    # rebuilds byte for byte and its seal still holds on replay.
+    record: dict[str, Any] = json_format.MessageToDict(message, preserving_proto_field_name=True)
+    return record
+
+
+def _from_record(record: dict[str, Any], message: Any) -> Any:
+    return json_format.ParseDict(record, message)
 
 
 @dataclass(frozen=True)
@@ -190,6 +203,14 @@ class FactSheet:
             seal=self.seal,
             rendered=self.rendered,
         )
+
+    def to_record(self) -> dict[str, Any]:
+        """The sheet as exact JSON for a case record."""
+        return _to_record(self.to_proto())
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> FactSheet:
+        return cls.from_proto(_from_record(record, pb.FactSheet()))
 
     @classmethod
     def from_proto(cls, m: Any) -> FactSheet:
@@ -332,6 +353,14 @@ class CaseResult:
             rule_book_version=self.rule_book_version,
             as_of_unix_ms=self.as_of_unix_ms,
         )
+
+    def to_record(self) -> dict[str, Any]:
+        """The result as exact JSON for a case record."""
+        return _to_record(self.to_proto())
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> CaseResult:
+        return cls.from_proto(_from_record(record, pb.CaseResult()))
 
     @classmethod
     def from_proto(cls, m: Any) -> CaseResult:

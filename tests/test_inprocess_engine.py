@@ -1,10 +1,10 @@
-"""In-process engine specifics. The shared behaviour is in test_engine_contract.py."""
+"""In-process engine specifics. The shared rubric-call behaviour is in test_engine_contract.py."""
 
 import sys
 
 import pytest
 
-from gatework.engines.memory import Requirement
+from gatework.engines.inprocess import Requirement
 
 
 def test_without_the_compiled_wheel_the_error_says_how_to_get_it(

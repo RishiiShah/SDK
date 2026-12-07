@@ -1,28 +1,39 @@
 # gatework
 
-Open-source SDK that gives AI agents proper context first, then checks deterministically whether their answers used it.
+Open-source SDK that checks an AI agent's reply and actions against the company's records before they go out.
 `gatework` is a placeholder name (see `docs/open-questions.md`).
+The engine decides; the SDK acts on its decision.
 
 ## Use
 
 ```python
-from gatework import Workflow
+from gatework import Workflow, action, lookup
 from gatework.evidence import Engine
 
-engine = Engine(url="grpc://127.0.0.1:7400", tenant="demo")   # a running Gatework engine
-wf = Workflow("support", engine=engine)
-wf.step("answer", output=Reply, sufficiency="order-rubric", cite="answer")
+engine = Engine(url="grpc://127.0.0.1:7400")   # a running Gatework engine
+wf = Workflow("refunds", engine=engine, rule_book="refund",
+              tools=[lookup(get_order), action(issue_refund)])
+result = wf.run(my_agent, "Refund order 8812", context={"order_id": "8812"})
 ```
 
-The engine fetches the records the rubric names and checks they are sufficient before the model acts.
-The agent receives them as a numbered `bundle` (`bundle.render()` gives prompt text) and writes its reply with placeholders such as `{E1.total}`.
-The SDK fills in the real values and rejects any number, amount, date or ID the agent typed itself; the agent retries with the reason, then the step escalates.
-Facts written without digits are not detected (ADR 013).
-`examples/cited_answer.py` shows the whole loop.
+One case per `run()`:
 
-`examples/quickstart.py` runs the full flow against the engine from the `adapters-rubrics` quickstart.
-Without a running engine, `InMemoryEngine` runs the same workflows for tests, and `InProcessEngine` (compiled `gatework-engine` wheel, licensed separately) runs the real verdict logic locally.
-See `examples/` for the refund bot with the plain-function and LangGraph adapters.
+1. The engine builds a fact sheet: numbered facts (`F1`, `F2`, ...), missing items, rules that apply.
+2. Sheet not sufficient: a person takes the case; the agent does not run (watch mode: it runs, the record keeps `would_outcome`).
+3. The agent gets `request.sheet`, `request.reasons` and `request.tools`.
+4. Lookups run and are recorded. Actions are held; the agent gets "held until checked".
+5. The engine checks reply, lookups, held actions and strict-mode claims in one call.
+6. `send`: held actions run once, reply returned. `retry`: agent reruns with the engine's reasons. `block`: queued, never retried. `person`: queued.
+7. Engine down or erroring at any step: held actions never run; a person takes the case.
+
+Strict mode: return `Reply(text, claims=(claim(request.sheet, "F1"),))`; the engine checks each claim against its fact.
+
+Record: one JSON line per case in a `Trace` file; `replay_file(path, engine)` re-checks it and reports differences.
+Queue: `EscalationQueue` holds blocked and person cases; `queue.resolve(case, "overrule", by="ana")` records a false alarm.
+
+Examples: `examples/refund_bot.py` (scripted engine), `examples/refund_bot_integrations.py` (plain function and LangGraph), `examples/strict_answer.py`, `examples/quickstart.py` (running engine).
+`InMemoryEngine` is a scripted stub: tests queue the sheets and results a real engine would return.
+`InProcessEngine` still serves only the old rubric calls; it goes in phase 4.
 
 ## Develop
 
@@ -38,10 +49,10 @@ The protobuf contract lives in `proto/`.
 Private repos (`engine`, `adapters-rubrics`) implement it.
 This repo never depends on them.
 
-## Traces
+## Records
 
-Evidence traces include copied evidence values so later database mutations cannot change the recorded decision inputs.
-Trace files therefore contain source data; apply the application's data-access and retention policy.
+Case records hold the request, the fact sheet values, lookup results and the reply, so later database changes cannot change the recorded inputs.
+Record and queue files therefore contain source data; apply the application's data-access and retention policy.
 
 ## Docs
 

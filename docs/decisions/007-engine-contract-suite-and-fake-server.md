@@ -1,6 +1,6 @@
 # 007: Shared engine contract suite, tested against a Python fake server
 
-- Status: accepted
+- Status: accepted; contract suite now covers the in-process engine only, the fake server serves the case calls (015, 2026-12-06)
 - Date: 2026-12-02
 
 ## Context

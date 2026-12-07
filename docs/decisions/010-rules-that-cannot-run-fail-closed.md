@@ -1,6 +1,6 @@
 # 010: A rule that cannot run escalates instead of crashing
 
-- Status: accepted
+- Status: superseded by 015 (rules moved to the engine rule book, 2026-12-06)
 - Date: 2026-12-02
 
 ## Context

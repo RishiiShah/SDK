@@ -1,6 +1,6 @@
 # 011: Output checks can live in the rubric (`output_rubric`)
 
-- Status: accepted
+- Status: superseded by 015 (the engine case check replaces output rubrics, 2026-12-06)
 - Date: 2026-12-02
 
 ## Context

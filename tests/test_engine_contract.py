@@ -1,7 +1,7 @@
-"""Requirement 7.2: every engine client satisfies one contract.
+"""The old rubric calls, now served only by the in-process engine (removed in phase 4).
 
-The same assertions run against the in-memory engine and the gRPC client (talking to a fake
-server over a real channel), so workflow code does not change between modes.
+The case calls (fact sheet, case check) are covered for the in-memory and gRPC engines in
+``test_case.py`` and ``test_workflow.py``.
 """
 
 from collections.abc import Iterator
@@ -9,14 +9,12 @@ from typing import Any
 
 import pytest
 
-from gatework.engines.grpc import GrpcEngine
-from gatework.engines.memory import InMemoryEngine, Requirement
+from gatework.engines.inprocess import Requirement
 from gatework.evidence import (
     EngineClient,
     UnknownRubricError,
     UnknownSourceError,
 )
-from tests import fake_engine_server
 
 
 def populate(engine: Any) -> Any:
@@ -38,29 +36,13 @@ def populate(engine: Any) -> Any:
     return engine
 
 
-def make_inner() -> InMemoryEngine:
-    return populate(InMemoryEngine())  # type: ignore[no-any-return]
+@pytest.fixture
+def engine() -> Iterator[EngineClient]:
+    # The compiled engine is a separate, licensed wheel; skip when it is not installed.
+    pytest.importorskip("gatework_engine")
+    from gatework.engines.inprocess import InProcessEngine
 
-
-@pytest.fixture(params=["memory", "grpc", "inprocess"])
-def engine(request: pytest.FixtureRequest) -> Iterator[EngineClient]:
-    if request.param == "inprocess":
-        # The compiled engine is a separate, licensed wheel; skip when it is not installed.
-        pytest.importorskip("gatework_engine")
-        from gatework.engines.inprocess import InProcessEngine
-
-        yield populate(InProcessEngine(clock=lambda: 1_000_000))
-        return
-    inner = make_inner()
-    if request.param == "memory":
-        yield inner
-        return
-    with fake_engine_server.serve(inner) as (target, _servicer):
-        client = GrpcEngine(target)
-        try:
-            yield client
-        finally:
-            client.close()
+    yield populate(InProcessEngine(clock=lambda: 1_000_000))
 
 
 def test_satisfies_the_engine_protocol(engine: EngineClient) -> None:

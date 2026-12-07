@@ -2,7 +2,7 @@
 
 Run `make check` before every commit.
 It runs proto drift, `ruff format --check`, `ruff check`, `mypy` and `pytest`.
-Result on 2026-12-06: 311 passed.
+Result on 2026-12-06 (phase 3, one case per request): 106 passed, 0 skipped.
 
 ## Setup
 
@@ -18,14 +18,16 @@ gRPC tests bind `127.0.0.1`; a sandbox that blocks it shows `EngineUnavailableEr
 ## Where tests live
 
 All tests: `tests/`; framework adapters: `tests/adapters/`.
-`tests/test_engine_contract.py` runs one suite over the `memory`, `grpc` and `inprocess` engines.
+`tests/test_workflow.py`: the case flow on the scripted `InMemoryEngine` and the fake gRPC server (`tests/fake_engine_server.py`).
+`tests/test_case.py`: fact sheet and case result types, gRPC client.
+`tests/test_actions.py`, `tests/test_replay.py`, `tests/test_escalation_queue.py`: tool wrapper, replay, queue.
+`tests/test_engine_contract.py`: old rubric calls, `inprocess` engine only, until phase 4.
 `tests/test_no_network.py` keeps the SDK off the network, except the engine.
-`tests/test_citations.py` covers the bundle and citation check.
 
 ## Examples
 
-`python examples/refund_bot.py` prints `status=completed`; with `EU` it prints `status=escalated`.
-`python examples/cited_answer.py` shows one rejected draft, then a cited answer.
+`python examples/refund_bot.py` prints `outcome=send` after one retry; with `EU` it prints `outcome=person`.
+`python examples/strict_answer.py` prints `outcome=send` and the claims sent.
 
 ## Rules
 

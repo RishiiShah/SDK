@@ -1,6 +1,6 @@
 # 004: One trace line per step, retries nested under `attempts`
 
-- Status: accepted
+- Status: superseded by 015 (one record per case, 2026-12-06)
 - Date: 2026-12-02
 
 ## Context

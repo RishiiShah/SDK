@@ -1,4 +1,8 @@
-"""Append-only JSONL trace (Requirements 4.1, 4.2).
+"""Append-only JSONL trace: one record per case (Requirements 4.1, 4.2).
+
+A case record holds the request, the fact sheet exactly as the engine sent it (seal included),
+every check's inputs and result, the final outcome, the actions that ran and timings.
+:mod:`gatework.replay` re-sends a record to an engine.
 
 There is deliberately no API to edit or remove a record. Files are only ever opened in append
 mode, so a trace on disk is a faithful, ordered history.

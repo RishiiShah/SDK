@@ -1,406 +1,335 @@
-"""Requirements 1, 2, 3, 4: workflow orchestration end to end with the in-memory engine."""
+"""One case per request: the SDK acts on the engine's decision and never re-decides."""
 
-import copy
-from collections.abc import Callable
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
 
-from gatework import AgentRequest, Block, Escalate, Workflow, rule
-from gatework.engines.memory import InMemoryEngine, Requirement
-from gatework.evidence import EngineUnavailableError, OutputVerdict, UnknownRubricError, Verdict
-from gatework.trace import input_hash
+from gatework import AgentRequest, Reply, Workflow, action, claim, lookup
+from gatework.case import CaseResult, Fact, FactSheet, ItemKind, ItemResult, ItemStatus, Outcome
+from gatework.engines.grpc import GrpcEngine
+from gatework.engines.memory import InMemoryEngine
+from gatework.evidence import EngineError, EngineUnavailableError, MissingItem
+from gatework.queue import EscalationQueue
+from gatework.trace import Trace
+from tests import fake_engine_server
 
-
-class RefundAnswer(BaseModel):
-    order_id: str
-    refund_amount: float
-    policy_id: str
-
-
-def make_engine(*, certified: bool = True) -> InMemoryEngine:
-    engine = InMemoryEngine()
-    engine.add_source("postgres.orders", [{"id": "8812", "days_since_delivery": 3}])
-    engine.add_source(
-        "mongo.policies", [{"id": "p-us", "region": "US", "max_refund": 100, "window_days": 30}]
-    )
-    engine.add_rubric(
-        "refund-rubric@v3",
-        requires=[
-            Requirement("postgres.orders", {"id": "{order_id}"}),
-            Requirement("mongo.policies", {"region": "{region}"}),
-        ],
-        certified=certified,
-    )
-    return engine
+BOOK = "refund"
+SHEET = FactSheet(
+    "case-1",
+    (Fact("F1", "order.total", "amount paid", "money", "USD", "5299"),),
+    sufficient=True,
+    rule_book_id=BOOK,
+    seal="ab" * 32,
+    rendered="F1 order.total = 52.99 USD",
+)
+SHORT = FactSheet(
+    "case-1", missing=(MissingItem("policy.window_days", "no record"),), rule_book_id=BOOK
+)
 
 
-def build(engine: InMemoryEngine, **kwargs: Any) -> Workflow:
-    @rule
-    def order_exists(out: RefundAnswer, ev: Any = None) -> Block | None:
-        if not ev.exists("postgres.orders", id=out.order_id):
-            return Block(f"Order not found: {out.order_id}")
-        return None
-
-    @rule
-    def within_policy(out: RefundAnswer, ev: Any = None) -> Escalate | None:
-        order = ev.get("postgres.orders", id=out.order_id)
-        policy = ev.get("mongo.policies", id=out.policy_id)
-        if out.refund_amount > policy["max_refund"]:
-            return Escalate("Refund outside policy", evidence=[order, policy])
-        return None
-
-    wf = Workflow("refund-bot", engine=engine, **kwargs)
-    wf.step("lookup", sufficiency="refund-rubric@v3")
-    wf.step("answer", output=RefundAnswer, rules=[order_exists, within_policy], max_retries=1)
-    return wf
+def result(outcome: Outcome, would: Outcome | None = None, **kw: Any) -> CaseResult:
+    return CaseResult("case-1", outcome, would or outcome, **kw)
 
 
-class ScriptedAgent:
-    def __init__(self, *outputs: Any) -> None:
-        self.outputs = list(outputs)
+class Shop:
+    """Tools that count how often they really ran."""
+
+    def __init__(self) -> None:
+        self.refunds: list[tuple[str, int]] = []
+        self.reads = 0
+
+    def get_order(self, order_id: str) -> dict[str, Any]:
+        self.reads += 1
+        return {"order_id": order_id, "total_cents": 5299}
+
+    def issue_refund(self, order_id: str, amount_cents: int) -> dict[str, Any]:
+        self.refunds.append((order_id, amount_cents))
+        return {"refund_id": "rf-1"}
+
+
+class Agent:
+    def __init__(self, replies: list[Any] | None = None) -> None:
         self.requests: list[AgentRequest] = []
+        self.replies = replies
+        self.seen: list[Any] = []
 
     def __call__(self, request: AgentRequest) -> Any:
         self.requests.append(request)
-        return self.outputs.pop(0)
+        order = request.tools.call("get_order", order_id="8812")
+        self.seen.append(request.tools.call("issue_refund", "8812", amount_cents=5299))
+        if self.replies:
+            return self.replies.pop(0)
+        return f"Refunded ${order['total_cents'] / 100:.2f}."
 
 
-GOOD = {"order_id": "8812", "refund_amount": 50.0, "policy_id": "p-us"}
-CTX_US = {"order_id": "8812", "region": "US"}
-CTX_EU = {"order_id": "8812", "region": "EU"}
+def make(
+    engine: Any, shop: Shop, tmp_path: Any = None, **kw: Any
+) -> tuple[Workflow, EscalationQueue | None]:
+    queue = EscalationQueue(tmp_path / "q.jsonl") if tmp_path is not None else None
+    wf = Workflow(
+        "refund-bot",
+        engine=engine,
+        rule_book=BOOK,
+        tools=[lookup(shop.get_order), action(shop.issue_refund)],
+        escalation_queue=queue,
+        **kw,
+    )
+    return wf, queue
 
 
-def test_happy_path_completes_and_traces_each_step() -> None:
-    agent = ScriptedAgent(GOOD)
-    result = build(make_engine()).run(agent=agent, task="refund 8812", context=CTX_US)
+def scripted(sheet: FactSheet, *results: CaseResult | Exception) -> InMemoryEngine:
+    engine = InMemoryEngine()
+    engine.queue_fact_sheet(BOOK, sheet)
+    for r in results:
+        engine.queue_case_result(BOOK, r)
+    return engine
 
-    assert result.status == "completed"
-    assert result.outputs["answer"] == RefundAnswer(**GOOD)
-    steps = [r["step"] for r in result.trace.records]
-    assert steps == ["lookup", "answer"]
-    lookup, answer = result.trace.records
-    assert lookup["sufficiency"] == "sufficient"
-    assert lookup["rubric"] == "refund-rubric@v3"
-    assert answer["outcome"] == "allow"
-    assert [r["rule"] for r in answer["attempts"][0]["rule_results"]] == [
-        "order_exists",
-        "within_policy",
+
+def checks(engine: InMemoryEngine) -> list[dict[str, Any]]:
+    return [args for name, args in engine.case_calls if name == "check_case"]
+
+
+def test_send_runs_held_actions_once_and_returns_the_reply() -> None:
+    shop, agent = Shop(), Agent()
+    engine = scripted(SHEET, result(Outcome.SEND))
+    wf, _ = make(engine, shop)
+    out = wf.run(agent, "refund", context={"order_id": "8812"}, case_id="c1")
+
+    assert out.outcome is Outcome.SEND
+    assert out.reply == "Refunded $52.99."
+    assert shop.refunds == [("8812", 5299)]
+    [release] = out.released
+    assert release.operation_id == "c1:A1"
+    assert release.receipt == {"refund_id": "rf-1"}
+    # While the agent ran, the action was held, not run.
+    assert agent.seen[0]["status"] == "held" and "held until checked" in agent.seen[0]["message"]
+    [sent] = checks(engine)
+    assert [(a.id, a.tool, a.args) for a in sent["actions"]] == [
+        ("A1", "issue_refund", {"order_id": "8812", "amount_cents": 5299})
     ]
+    assert [(lk.tool, lk.args, lk.result) for lk in sent["lookups"]] == [
+        ("get_order", {"order_id": "8812"}, {"order_id": "8812", "total_cents": 5299})
+    ]
+    assert out.record["actions_run"][0]["status"] == "ran"
 
 
-def test_insufficient_context_escalates_before_the_model_acts() -> None:
-    agent = ScriptedAgent(GOOD)
-    result = build(make_engine()).run(agent=agent, task="refund 8812", context=CTX_EU)
+def test_retry_reruns_the_agent_with_the_reasons_then_sends() -> None:
+    wrong = ItemResult(ItemKind.FACT, ItemStatus.WRONG_VALUE, fact_id="F1", reason="says $50")
+    shop, agent = Shop(), Agent(["Refunded $50.00.", "Refunded $52.99."])
+    engine = scripted(SHEET, result(Outcome.RETRY, items=(wrong,)), result(Outcome.SEND))
+    wf, _ = make(engine, shop)
+    out = wf.run(agent, "refund")
 
-    assert result.status == "escalated"
-    assert agent.requests == []  # Requirement 3.2: the model never ran
-    line = result.trace.records[0]
-    assert line["step"] == "lookup"
-    assert line["sufficiency"] == "insufficient"
-    assert line["missing"] == ["mongo.policies: no record for region=EU"]
-    assert line["next"] == "escalate"
-    assert result.reason is not None
-    assert "mongo.policies" in result.reason
-
-
-def test_advisory_verdict_from_uncertified_rubric_does_not_stop_the_run() -> None:
-    agent = ScriptedAgent(GOOD)
-    result = build(make_engine(certified=False)).run(agent=agent, task="t", context=CTX_EU)
-    assert result.status == "completed"
-    line = result.trace.records[0]
-    assert line["sufficiency"] == "insufficient"
-    assert line["blocking"] is False
-    assert line["advisory"] is True
-    assert line["next"] == "answer"
+    assert out.outcome is Outcome.SEND and out.reply == "Refunded $52.99."
+    assert [r.attempt for r in agent.requests] == [1, 2]
+    assert agent.requests[0].reasons == () and agent.requests[1].reasons == ("says $50",)
+    assert [c["attempt"] for c in checks(engine)] == [1, 2]
+    # Only the final attempt's held action ran, once.
+    assert shop.refunds == [("8812", 5299)]
+    assert len(out.record["attempts"]) == 2
 
 
-def test_block_retries_with_rule_reason_then_passes() -> None:
-    bad = {**GOOD, "order_id": "0000"}
-    agent = ScriptedAgent(bad, GOOD)
-    result = build(make_engine()).run(agent=agent, task="t", context=CTX_US)
+def test_block_never_runs_actions_and_never_retries(tmp_path: Any) -> None:
+    broken = ItemResult(ItemKind.ACTION, ItemStatus.BREAKS_RULE, rule_id="no-eu", reason="EU")
+    shop, agent = Shop(), Agent()
+    engine = scripted(SHEET, result(Outcome.BLOCK, items=(broken,), reason="breaks a rule"))
+    wf, queue = make(engine, shop, tmp_path)
+    out = wf.run(agent, "refund")
 
-    assert result.status == "completed"
-    assert agent.requests[0].feedback is None
-    assert agent.requests[1].feedback == "Order not found: 0000"
-    assert agent.requests[1].attempt == 1
-    attempts = result.trace.records[1]["attempts"]
-    assert [a["action"] for a in attempts] == ["retry", "allow"]
-
-
-def test_retries_exhausted_escalates() -> None:
-    bad = {**GOOD, "order_id": "0000"}
-    result = build(make_engine()).run(agent=ScriptedAgent(bad, bad), task="t", context=CTX_US)
-    assert result.status == "escalated"
-    assert result.reason is not None
-    assert "retries exhausted" in result.reason
-    assert result.trace.records[1]["outcome"] == "escalate"
+    assert out.outcome is Outcome.BLOCK and out.reply is None
+    assert shop.refunds == [] and len(agent.requests) == 1
+    assert queue is not None
+    [item] = queue.items()
+    assert (item.outcome, item.reason) == ("block", "breaks a rule")
+    assert item.items[0]["rule_id"] == "no-eu"
 
 
-def test_escalate_rule_stops_without_retry() -> None:
-    big = {**GOOD, "refund_amount": 5000.0}
-    agent = ScriptedAgent(big, GOOD)
-    result = build(make_engine()).run(agent=agent, task="t", context=CTX_US)
-    assert result.status == "escalated"
-    assert len(agent.requests) == 1
-    assert result.reason == "Refund outside policy"
+def test_insufficient_sheet_goes_to_a_person_and_the_agent_never_runs(tmp_path: Any) -> None:
+    shop, agent = Shop(), Agent()
+    engine = scripted(SHORT, result(Outcome.PERSON, reason="key facts missing"))
+    wf, queue = make(engine, shop, tmp_path)
+    out = wf.run(agent, "refund")
+
+    assert out.outcome is Outcome.PERSON
+    assert agent.requests == [] and shop.reads == 0 and shop.refunds == []
+    assert out.record["precheck"]["reply"] == ""
+    assert queue is not None and queue.items()[0].outcome == "person"
 
 
-def test_contract_violation_is_retried_with_error_as_feedback() -> None:
-    agent = ScriptedAgent({"order_id": "8812", "extra": 1}, GOOD)
-    result = build(make_engine()).run(agent=agent, task="t", context=CTX_US)
-    assert result.status == "completed"
-    feedback = agent.requests[1].feedback
-    assert feedback is not None
-    assert "extra" in feedback
+def test_watch_mode_lets_an_insufficient_case_run_and_records_would_person() -> None:
+    shop, agent = Shop(), Agent()
+    engine = scripted(
+        SHORT, result(Outcome.SEND, Outcome.PERSON), result(Outcome.SEND, Outcome.SEND)
+    )
+    wf, _ = make(engine, shop)
+    out = wf.run(agent, "refund")
+
+    assert out.outcome is Outcome.SEND and out.would_outcome is Outcome.PERSON
+    assert len(agent.requests) == 1 and shop.refunds == [("8812", 5299)]
+    assert out.record["would_outcome"] == "person"
 
 
-def test_evidence_read_by_rules_is_recorded_in_the_trace() -> None:
-    result = build(make_engine()).run(agent=ScriptedAgent(GOOD), task="t", context=CTX_US)
-    reads = result.trace.records[1]["attempts"][0]["evidence_reads"]
-    assert {(r["op"], r["source"]) for r in reads} == {
-        ("exists", "postgres.orders"),
-        ("get", "postgres.orders"),
-        ("get", "mongo.policies"),
-    }
+def test_watch_mode_records_the_would_outcome() -> None:
+    engine = scripted(SHEET, result(Outcome.SEND, Outcome.RETRY))
+    out = make(engine, Shop())[0].run(Agent(), "refund")
+    assert (out.outcome, out.would_outcome) == (Outcome.SEND, Outcome.RETRY)
+    assert out.record["would_outcome"] == "retry"
 
 
-def test_warn_mode_allows_and_records_would_be_block() -> None:
-    @rule
-    def never_ok(out: RefundAnswer) -> Block:
-        return Block("always wrong")
+@pytest.mark.parametrize(
+    "error", [EngineUnavailableError("down"), EngineError("boom"), RuntimeError("bug")]
+)
+def test_engine_down_mid_case_runs_no_actions_and_goes_to_a_person(
+    error: Exception, tmp_path: Any
+) -> None:
+    shop = Shop()
+    engine = scripted(SHEET, error)
+    wf, queue = make(engine, shop, tmp_path)
+    out = wf.run(Agent(), "refund")
 
-    wf = Workflow("w", engine=make_engine(), warn_mode=True)
-    wf.step("answer", output=RefundAnswer, rules=[never_ok])
-    result = wf.run(agent=ScriptedAgent(GOOD), task="t")
-    assert result.status == "completed"
-    attempt = result.trace.records[0]["attempts"][0]
-    assert attempt["would_block"] is True
-    assert attempt["rule_results"][0]["outcome"] == "block"
+    assert out.outcome is Outcome.PERSON and shop.refunds == []
+    assert "engine error" in out.reason
+    assert "error" in out.record["attempts"][0]
+    assert queue is not None and len(queue.items()) == 1
 
 
-def test_same_inputs_give_the_same_trace_apart_from_timing() -> None:
-    def run() -> list[dict[str, Any]]:
-        res = build(make_engine()).run(
-            agent=ScriptedAgent(GOOD), task="t", context=CTX_US, run_id="r_fixed"
+def test_engine_down_before_the_sheet_goes_to_a_person() -> None:
+    engine = InMemoryEngine()
+    engine.queue_fact_sheet(BOOK, EngineUnavailableError("down"))
+    agent = Agent()
+    out = make(engine, Shop())[0].run(agent, "refund")
+    assert out.outcome is Outcome.PERSON and agent.requests == []
+    assert out.record["sheet"] is None and "down" in out.record["sheet_error"]
+
+
+def test_grpc_engine_down_mid_case_runs_no_actions() -> None:
+    shop = Shop()
+    with fake_engine_server.serve(scripted(SHEET, result(Outcome.SEND))) as (target, servicer):
+        servicer.unavailable = True
+        client = GrpcEngine(target)
+        out = make(client, shop)[0].run(Agent(), "refund")
+        client.close()
+    assert out.outcome is Outcome.PERSON and shop.refunds == []
+    assert "EngineUnavailableError" in out.record["attempts"][0]["error"]
+
+
+def test_grpc_send_runs_the_action_once() -> None:
+    shop = Shop()
+    with fake_engine_server.serve(scripted(SHEET, result(Outcome.SEND))) as (target, servicer):
+        client = GrpcEngine(target)
+        out = make(client, shop, tenant="acme")[0].run(Agent(), "refund")
+        client.close()
+        sent = servicer.last_case_request
+    assert out.outcome is Outcome.SEND and shop.refunds == [("8812", 5299)]
+    assert sent.fact_sheet.seal == SHEET.seal and sent.actions[0].tool == "issue_refund"
+    assert servicer.seen_tenants == ["acme", "acme"]
+
+
+def test_strict_claims_reach_the_engine() -> None:
+    engine = scripted(SHEET, result(Outcome.SEND))
+
+    def agent(request: AgentRequest) -> Reply:
+        return Reply(
+            "You paid $52.99.", (claim(request.sheet, "F1"), claim(request.sheet, "F9", 1))
         )
-        return [
-            {k: v for k, v in r.items() if k not in {"timing_ms", "sufficiency_ms"}}
-            for r in res.trace.records
-        ]
 
-    assert run() == run()
-
-
-def test_engine_unavailable_fails_closed_with_escalation() -> None:
-    class Down(InMemoryEngine):
-        def check_sufficiency(self, rubric_ref: str, context: dict[str, Any]) -> Verdict:
-            raise EngineUnavailableError("connection refused")
-
-    agent = ScriptedAgent(GOOD)
-    result = build(Down()).run(agent=agent, task="t", context=CTX_US)
-    assert result.status == "escalated"
-    assert agent.requests == []
-    assert result.reason is not None
-    assert "engine unavailable" in result.reason
+    out = make(engine, Shop())[0].run(agent, "refund")
+    [sent] = checks(engine)
+    assert [(c.type, c.fact_id, c.value) for c in sent["claims"]] == [
+        ("money", "F1", 5299),
+        ("", "F9", 1),
+    ]
+    assert out.reply == "You paid $52.99."
 
 
-def test_unknown_rubric_raises() -> None:
-    wf = Workflow("w", engine=make_engine())
-    wf.step("lookup", sufficiency="nope@v1")
-    with pytest.raises(UnknownRubricError):
-        wf.run(agent=ScriptedAgent(), task="t")
+def test_a_failing_action_is_not_retried_and_later_actions_do_not_run(tmp_path: Any) -> None:
+    calls: list[str] = []
+
+    def first() -> None:
+        calls.append("first")
+        raise RuntimeError("payment API down")
+
+    def second() -> None:
+        calls.append("second")
+
+    def agent(request: AgentRequest) -> str:
+        request.tools.call("first")
+        request.tools.call("second")
+        return "done"
+
+    engine = scripted(SHEET, result(Outcome.SEND))
+    queue = EscalationQueue(tmp_path / "q.jsonl")
+    wf = Workflow(
+        "w",
+        engine=engine,
+        rule_book=BOOK,
+        tools=[action(first), action(second)],
+        escalation_queue=queue,
+    )
+    out = wf.run(agent, "t")
+    assert calls == ["first"]
+    assert out.outcome is Outcome.PERSON and out.reply is None
+    assert "payment API down" in out.reason and len(queue.items()) == 1
 
 
-def test_sufficiency_without_engine_is_a_configuration_error() -> None:
-    wf = Workflow("w")
-    wf.step("lookup", sufficiency="refund-rubric@v3")
-    with pytest.raises(ValueError, match="engine"):
-        wf.run(agent=ScriptedAgent(), task="t")
+def test_an_agent_error_goes_to_a_person() -> None:
+    def agent(request: AgentRequest) -> str:
+        raise ValueError("model timed out")
+
+    engine = scripted(SHEET)
+    out = make(engine, Shop())[0].run(agent, "t")
+    assert out.outcome is Outcome.PERSON and "model timed out" in out.reason
+    assert checks(engine) == []
 
 
-# --- step order (Requirement 1.1, 1.2) -------------------------------------------
+def test_unexpected_reply_type_goes_to_a_person() -> None:
+    out = make(scripted(SHEET), Shop())[0].run(lambda r: 42, "t")  # type: ignore[arg-type,return-value]
+    assert out.outcome is Outcome.PERSON and "int" in out.reason
 
 
-def test_steps_run_in_declaration_order() -> None:
-    wf = Workflow("w")
-    wf.step("a")
-    wf.step("b")
-    wf.step("c")
-    records = wf.run(agent=ScriptedAgent(), task="t").trace.records
-    assert [(r["step"], r["next"]) for r in records] == [("a", "b"), ("b", "c"), ("c", "end")]
+def test_an_engine_that_keeps_asking_for_retries_is_stopped() -> None:
+    engine = scripted(SHEET, *[result(Outcome.RETRY)] * 20)
+    out = make(engine, Shop())[0].run(Agent(), "t")
+    assert out.outcome is Outcome.PERSON and len(checks(engine)) == 10
 
 
-def test_duplicate_step_names_are_rejected() -> None:
-    wf = Workflow("w")
-    wf.step("a")
+def test_agent_edits_to_the_context_do_not_reach_the_record() -> None:
+    def agent(request: AgentRequest) -> str:
+        request.context["order_id"] = "0000"
+        return "ok"
+
+    engine = scripted(SHEET, result(Outcome.SEND))
+    out = make(engine, Shop())[0].run(agent, "t", context={"order_id": "8812"})
+    assert out.record["request"]["context"] == {"order_id": "8812"}
+
+
+def test_record_holds_the_exact_sheet_timings_and_goes_to_the_trace() -> None:
+    trace = Trace()
+    engine = scripted(SHEET, result(Outcome.SEND))
+    out = make(engine, Shop(), trace=trace)[0].run(Agent(), "t", case_id="c9")
+    [record] = trace.records
+    assert record["case"] == "c9" and record["outcome"] == "send"
+    assert FactSheet.from_record(record["sheet"]) == SHEET
+    assert CaseResult.from_record(record["attempts"][0]["result"]) == result(Outcome.SEND)
+    assert set(record["timings"]) == {
+        "sheet_ms",
+        "check_ms",
+        "agent_ms",
+        "actions_ms",
+        "total_ms",
+        "added_ms",
+    }
+    assert out.record == record
+
+
+def test_duplicate_tool_names_and_empty_rule_book_are_rejected() -> None:
+    shop = Shop()
     with pytest.raises(ValueError, match="duplicate"):
-        wf.step("a")
-
-
-def test_empty_workflow_cannot_run() -> None:
-    with pytest.raises(ValueError, match="no steps"):
-        Workflow("w").run(agent=ScriptedAgent(), task="t")
-
-
-def test_negative_max_retries_is_rejected() -> None:
-    with pytest.raises(ValueError, match="max_retries"):
-        Workflow("w").step("a", max_retries=-1)
-
-
-def test_sufficiency_call_latency_is_recorded_in_the_trace() -> None:
-    ticks = iter(float(i) / 1000 for i in range(100))
-    wf = Workflow("w", engine=make_engine(), clock=lambda: next(ticks))
-    wf.step("lookup", sufficiency="refund-rubric@v3")
-    result = wf.run(agent=ScriptedAgent(), task="t", context=CTX_US)
-    line = result.trace.records[0]
-    assert isinstance(line["sufficiency_ms"], float)
-    assert line["sufficiency_ms"] > 0
-
-
-def test_warn_mode_records_a_blocking_insufficient_verdict_and_keeps_going() -> None:
-    agent = ScriptedAgent(GOOD)
-    result = build(make_engine(), warn_mode=True).run(agent=agent, task="t", context=CTX_EU)
-
-    assert result.status == "completed"
-    assert len(agent.requests) == 1  # the model ran despite the insufficient verdict
-    line = result.trace.records[0]
-    assert line["sufficiency"] == "insufficient"
-    assert line["blocking"] is True
-    assert line["would_block"] is True
-    assert line["advisory"] is False  # advisory means "uncertified"; this rubric is certified
-    assert line["next"] == "answer"
-
-
-def test_enforcing_mode_still_stops_and_does_not_flag_would_block() -> None:
-    result = build(make_engine()).run(agent=ScriptedAgent(GOOD), task="t", context=CTX_EU)
-    assert result.status == "escalated"
-    assert result.trace.records[0]["would_block"] is False
-
-
-def test_sufficient_verdicts_never_set_would_block() -> None:
-    result = build(make_engine(), warn_mode=True).run(
-        agent=ScriptedAgent(GOOD), task="t", context=CTX_US
-    )
-    assert result.trace.records[0]["would_block"] is False
-
-
-# --- F01: agent edits to request.context never change the verified scope ---------------------
-
-
-class OrderAnswer(BaseModel):
-    order_id: str
-    amount: float
-
-
-class OrderEngine:
-    """Sufficient for any context. Judges an answer against the order the output check receives."""
-
-    def __init__(self, key: Callable[[dict[str, Any]], str] = lambda ctx: ctx["order_id"]) -> None:
-        self.key = key
-        self.judged: list[dict[str, Any]] = []
-
-    def check_sufficiency(self, rubric_ref: str, context: dict[str, Any]) -> Verdict:
-        return Verdict("sufficient", "orders", "v1", blocking=True)
-
-    def evaluate_output(
-        self,
-        rubric_ref: str,
-        context: dict[str, Any],
-        output: dict[str, Any],
-        *,
-        verification: str = "legacy",
-    ) -> OutputVerdict:
-        self.judged.append(copy.deepcopy(context))
-        ok = output["order_id"] == self.key(context)
-        return OutputVerdict("pass" if ok else "block", "orders", "v1", blocking=True)
-
-    def get(self, source: str, **key: Any) -> dict[str, Any] | None:
-        return None
-
-    def exists(self, source: str, **key: Any) -> bool:
-        return False
-
-
-def order_workflow(engine: OrderEngine, *, max_retries: int = 0) -> Workflow:
-    wf = Workflow("orders", engine=engine)
-    wf.step("lookup", sufficiency="orders")
-    wf.step("answer", output=OrderAnswer, output_rubric="orders", max_retries=max_retries)
-    return wf
-
-
-def test_agent_edits_to_its_request_do_not_change_the_verified_order() -> None:
-    engine = OrderEngine()
-    caller_context = {"order_id": "A"}
-
-    def agent(request: AgentRequest) -> dict[str, Any]:
-        request.context["order_id"] = "B"
-        return {"order_id": "B", "amount": 99.0}
-
-    result = order_workflow(engine).run(agent=agent, task="t", context=caller_context)
-    assert result.status == "escalated"
-    assert "answer" not in result.outputs
-    assert engine.judged == [{"order_id": "A"}]
-    assert caller_context == {"order_id": "A"}
-
-
-def test_nested_edits_to_request_context_do_not_change_the_verified_scope() -> None:
-    engine = OrderEngine(key=lambda ctx: ctx["order"]["id"])
-
-    def agent(request: AgentRequest) -> dict[str, Any]:
-        request.context["order"]["id"] = "B"
-        return {"order_id": "B", "amount": 99.0}
-
-    result = order_workflow(engine).run(agent=agent, task="t", context={"order": {"id": "A"}})
-    assert result.status == "escalated"
-    assert engine.judged == [{"order": {"id": "A"}}]
-
-
-def test_a_retry_starts_from_the_original_scope_not_the_failed_attempt() -> None:
-    seen: list[dict[str, Any]] = []
-
-    def agent(request: AgentRequest) -> dict[str, Any]:
-        seen.append(copy.deepcopy(request.context))
-        if request.attempt == 0:
-            request.context["order_id"] = "B"
-            return {"order_id": "B", "amount": 99.0}
-        return {"order_id": "A", "amount": 5.0}
-
-    result = order_workflow(OrderEngine(), max_retries=1).run(
-        agent=agent, task="t", context={"order_id": "A"}
-    )
-    assert result.status == "completed"
-    assert seen == [{"order_id": "A"}, {"order_id": "A"}]
-    assert result.outputs["answer"] == OrderAnswer(order_id="A", amount=5.0)
-
-
-def test_a_later_step_keeps_the_original_identity() -> None:
-    engine = OrderEngine()
-    wf = Workflow("orders", engine=engine)
-    wf.step("draft", output=OrderAnswer)
-    wf.step("answer", output=OrderAnswer, output_rubric="orders")
-    seen: dict[str, dict[str, Any]] = {}
-
-    def agent(request: AgentRequest) -> dict[str, Any]:
-        seen[request.step] = copy.deepcopy(request.context)
-        if request.step == "draft":
-            request.context["order_id"] = "B"
-            return {"order_id": "A", "amount": 1.0}
-        return {"order_id": "A", "amount": 1.0}
-
-    result = wf.run(agent=agent, task="t", context={"order_id": "A"})
-    assert result.status == "completed"
-    assert seen["answer"] == {"order_id": "A"}
-    assert engine.judged == [{"order_id": "A"}]
-
-
-def test_trace_keeps_the_original_binding_and_records_the_proposal() -> None:
-    def agent(request: AgentRequest) -> dict[str, Any]:
-        request.context["order_id"] = "B"
-        return {"order_id": "B", "amount": 99.0}
-
-    result = order_workflow(OrderEngine()).run(agent=agent, task="t", context={"order_id": "A"})
-    _, answer = result.trace.records
-    assert answer["input_hash"] == input_hash({"task": "t", "context": {"order_id": "A"}})
-    assert answer["attempts"][0]["output"] == {"order_id": "B", "amount": 99.0}
+        Workflow(
+            "w",
+            engine=InMemoryEngine(),
+            rule_book=BOOK,
+            tools=[lookup(shop.get_order), action(shop.get_order)],
+        )
+    with pytest.raises(ValueError, match="rule_book"):
+        Workflow("w", engine=InMemoryEngine(), rule_book=" ")

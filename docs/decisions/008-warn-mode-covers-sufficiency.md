@@ -1,6 +1,6 @@
 # 008: Warn mode also covers blocking sufficiency verdicts
 
-- Status: accepted
+- Status: superseded by 015 (watch mode belongs to the engine, 2026-12-06)
 - Date: 2026-12-02
 
 ## Context

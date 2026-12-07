@@ -1,6 +1,6 @@
 # 009: Framework adapters, escalation queue and telemetry
 
-- Status: accepted
+- Status: accepted; queue and telemetry records changed to one per case by 015 (2026-12-06)
 - Date: 2026-12-02
 
 ## Context

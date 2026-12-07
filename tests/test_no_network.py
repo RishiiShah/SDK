@@ -12,8 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent / "examples"))
 
 import refund_bot  # noqa: E402
-from gatework import Trace, Workflow  # noqa: E402
-from gatework.queue import EscalationQueue  # noqa: E402
+from gatework.case import Outcome  # noqa: E402
 
 
 @pytest.fixture
@@ -31,35 +30,13 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return attempts
 
 
-def test_a_full_run_with_trace_queue_and_rules_touches_no_network(
+def test_full_cases_with_trace_queue_and_actions_touch_no_network(
     no_network: list[str], tmp_path: Path
 ) -> None:
-    queue = EscalationQueue(tmp_path / "q.jsonl")
-    wf = Workflow("refund-bot", engine=refund_bot.make_engine(), escalation_queue=queue)
-    wf.step("lookup", sufficiency=refund_bot.RUBRIC_REF)
-    wf.step(
-        "answer",
-        output=refund_bot.RefundAnswer,
-        rules=[refund_bot.order_exists, refund_bot.within_policy],
-        max_retries=1,
-    )
+    us = refund_bot.run_case("US", tmp_path / "t.jsonl", wrong_first=True)
+    eu = refund_bot.run_case("EU", tmp_path / "t.jsonl")
 
-    answers = iter(
-        [
-            {"order_id": "8812", "refund_amount": 50.0, "policy_id": "p-us"},
-        ]
-    )
-    result = wf.run(
-        agent=lambda request: next(answers),
-        task="refund",
-        context={"order_id": "8812", "region": "US"},
-        trace=Trace(tmp_path / "t.jsonl"),
-    )
-    eu = wf.run(
-        agent=lambda request: {}, task="refund", context={"order_id": "8812", "region": "EU"}
-    )
-
-    assert result.status == "completed" and eu.status == "escalated"
+    assert us.outcome is Outcome.SEND and eu.outcome is Outcome.PERSON
     assert no_network == []
 
 
@@ -69,8 +46,9 @@ def test_importing_the_sdk_does_not_load_any_http_client() -> None:
     code = textwrap.dedent(
         """
         import sys
-        import gatework, gatework.workflow, gatework.gate, gatework.trace, gatework.queue
-        import gatework.engines.memory, gatework.adapters.functions
+        import gatework, gatework.workflow, gatework.actions, gatework.trace, gatework.queue
+        import gatework.replay, gatework.strict, gatework.engines.memory
+        import gatework.adapters.functions
         banned = {"requests", "httpx", "urllib3", "aiohttp", "http.client"}
         loaded = sorted(m for m in banned if m in sys.modules)
         print(",".join(loaded))

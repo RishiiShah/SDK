@@ -1,25 +1,25 @@
-"""Plain-function adapter: any callable can be an agent, and any tool can be guarded."""
+"""Plain-function adapter: any callable can be an agent."""
 
 from __future__ import annotations
 
-import functools
 import inspect
 from collections.abc import Callable
 from typing import Any
 
+from gatework.strict import Reply
 from gatework.workflow import Agent, AgentRequest
 
-# Re-exported: callers catch ToolCallRefused from this module.
-from gatework.workflow import ToolCallRefused as ToolCallRefused
-
-_FIELDS = ("task", "context", "feedback", "attempt", "step", "verdict", "bundle", "request")
+_FIELDS = ("task", "context", "sheet", "attempt", "reasons", "tools", "case_id", "request")
 _NAMEABLE = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
 
 
-def agent_from_function(fn: Callable[..., Any]) -> Agent:
+def agent_from_function(fn: Callable[..., str | Reply]) -> Agent:
     """Wrap ``fn`` as an agent. It receives only the fields it names, chosen from
-    ``task, context, feedback, attempt, step, verdict, bundle, request`` (``**kwargs`` gets all
-    of them).
+    ``task, context, sheet, attempt, reasons, tools, case_id, request`` (``**kwargs`` gets all
+    of them), and returns the reply text or a :class:`~gatework.strict.Reply`.
+
+    Call tools through ``tools`` (``tools.call("get_order", order_id=...)`` or
+    ``tools["get_order"](...)``): lookups run and are recorded, actions are held until checked.
 
     Mistakes surface here, when you wire the workflow, not in the middle of a run.
     """
@@ -45,41 +45,18 @@ def agent_from_function(fn: Callable[..., Any]) -> Agent:
                 f"something the workflow provides; use any of: {', '.join(_FIELDS)}"
             )
 
-    def agent(request: AgentRequest) -> Any:
+    def agent(request: AgentRequest) -> str | Reply:
         values: dict[str, Any] = {
             "task": request.task,
             "context": request.context,
-            "feedback": request.feedback,
+            "sheet": request.sheet,
             "attempt": request.attempt,
-            "step": request.step,
-            "verdict": request.verdict,
-            "bundle": request.bundle,
+            "reasons": request.reasons,
+            "tools": request.tools,
+            "case_id": request.case_id,
             "request": request,
         }
         kwargs = values if takes_everything else {k: v for k, v in values.items() if k in accepted}
         return fn(**kwargs)
 
     return agent
-
-
-def guard_tool(
-    request: AgentRequest, fn: Callable[..., Any], *, name: str | None = None
-) -> Callable[..., Any]:
-    """Wrap a tool so the step's pre-call rules run before it executes.
-
-    Refused calls raise :class:`ToolCallRefused` and the tool does not run; an ``escalate``
-    refusal also escalates the step. In warn mode calls proceed and the trace records what would
-    have been refused. Argument errors raise ``TypeError`` before any rule runs.
-    """
-    signature = inspect.signature(fn)
-    tool_name: str = name or str(getattr(fn, "__name__", "tool"))
-
-    @functools.wraps(fn)
-    def guarded(*args: Any, **kwargs: Any) -> Any:
-        bound = signature.bind(*args, **kwargs)
-        decision = request.check_tool_call(tool_name, dict(bound.arguments))
-        if not decision.allowed:
-            raise ToolCallRefused(decision.reason or "tool call refused", decision.action)
-        return fn(*args, **kwargs)
-
-    return guarded
