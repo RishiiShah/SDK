@@ -31,6 +31,11 @@ All tests: `tests/`; framework adapters: `tests/adapters/`.
 `python examples/strict_answer.py` prints `outcome=send` and the claims sent.
 `python examples/quickstart.py` prints US `outcome=send`, EU `outcome=person`.
 Against the adapters-rubrics compose stack (`make e2e ARGS=--keep` there, project `gw-e2e`): `GATEWORK_ENGINE=grpc://127.0.0.1:7500`; 2026-12-07: both cases `send` in watch mode, would be `block` (US `within-window`, EU `no-eu-refunds`).
+
+2026-12-07 completion: `make check` 107 passed; no skips; proto drift, formatting, lint and types passed.
+Quickstart now pins demo time; real stack expects US `would_outcome=send`, EU `would_outcome=block`.
+CLI fails on unavailable engine; regression failed before fix and passed after fix.
+Watch-mode demo action implementation is a local stub; no refund service contacted.
 `python examples/tool_calls.py` prints `outcome=send`; the reply quotes the held note.
 
 ## Rules
