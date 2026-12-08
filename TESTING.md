@@ -4,6 +4,8 @@ Run `make check` before every commit.
 It runs proto drift, `ruff format --check`, `ruff check`, `mypy` and `pytest`.
 Result on 2026-12-07 (proto v2, rubric calls removed; examples on demo orders): 106 passed, 0 skipped.
 Result on 2026-12-07 (phase 4 lane R, adapters + examples): 107 passed, 0 skipped.
+Result on 2026-12-08 (final reset acceptance): 107 passed, 0 skipped; both private-repo SDK e2e suites passed.
+Current phase evidence: `adapters-rubrics` repo, `docs/phase-acceptance-2026-12-08.md`.
 Result on 2026-12-06 (phase 3, one case per request): 106 passed, 0 skipped.
 
 ## Setup
