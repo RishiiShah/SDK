@@ -86,17 +86,26 @@ def roll_up(
         outcomes[str(record.get("outcome") or "")] += 1
         would = str(record.get("would_outcome") or "")
         would_outcomes[would] += 1
-        timings = record.get("timings") if isinstance(record.get("timings"), dict) else {}
+        timings: dict[str, Any] = {}
+        raw_timings = record.get("timings")
+        if isinstance(raw_timings, dict):
+            timings = raw_timings
         added_ms = timings.get("added_ms")
         if isinstance(added_ms, (int, float)):
             added.append(float(added_ms))
         attempt = _last_attempt(record)
         if attempt:
-            result = attempt.get("result") if isinstance(attempt.get("result"), dict) else {}
+            result: dict[str, Any] = {}
+            raw_result = attempt.get("result")
+            if isinstance(raw_result, dict):
+                result = raw_result
             share = result.get("unchecked_share")
             if isinstance(share, (int, float)) and 0 <= float(share) <= 1:
                 unchecked.append(float(share))
-            actions = attempt.get("actions") if isinstance(attempt.get("actions"), list) else []
+            actions: list[Any] = []
+            raw_actions = attempt.get("actions")
+            if isinstance(raw_actions, list):
+                actions = raw_actions
             if would == "block":
                 count, money = _money_from_actions(actions)
                 would_block_actions += count
@@ -162,7 +171,7 @@ def roll_up(
     return report
 
 
-def _seeded(seed: int):
+def _seeded(seed: int) -> Any:
     # Stable order without importing random: FNV-1a over case id + seed.
     def key(case: str) -> int:
         h = 2166136261 ^ seed
@@ -206,9 +215,7 @@ def _markdown(report: dict[str, Any]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--trace", type=Path, required=True, help="cases.jsonl from Workflow/Trace"
-    )
+    parser.add_argument("--trace", type=Path, required=True, help="cases.jsonl from Workflow/Trace")
     parser.add_argument(
         "--queue", type=Path, help="escalations.jsonl for false alarms and approver"
     )

@@ -194,7 +194,10 @@ class Workflow:
             timings["total_ms"] = ms(started)
             # Time the check adds to the agent's own work: building the sheet plus the checks.
             timings["added_ms"] = round(timings["sheet_ms"] + timings["check_ms"], 3)
-            sheet_rec = record.get("sheet") if isinstance(record.get("sheet"), dict) else {}
+            sheet_rec: dict[str, Any] = {}
+            raw_sheet = record.get("sheet")
+            if isinstance(raw_sheet, dict):
+                sheet_rec = raw_sheet
             record.update(
                 outcome=outcome.value,
                 would_outcome=final_would.value,
