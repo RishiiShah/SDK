@@ -140,6 +140,7 @@ def run_case(
     *,
     wrong_first: bool = False,
     engine: CaseEngineClient | None = None,
+    as_of_unix_ms: int = 0,
 ) -> RunResult:
     wf = make_workflow(
         engine or make_engine(region, wrong_first=wrong_first),
@@ -154,6 +155,7 @@ def run_case(
             "customer_id": ORDERS[order_id]["customer_id"],
             "region": region,
         },
+        as_of_unix_ms=as_of_unix_ms,
     )
 
 

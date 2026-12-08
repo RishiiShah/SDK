@@ -1,6 +1,8 @@
 """The refund-bot example, end to end, with the scripted in-memory engine."""
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -55,6 +57,19 @@ def test_quickstart_runs_against_an_engine_over_grpc() -> None:
         us, eu = quickstart.main(f"grpc://{target}")
     assert (us.outcome, eu.outcome) == (Outcome.SEND, Outcome.PERSON)
     assert set(servicer.seen_tenants) == {"demo"}
+
+
+def test_quickstart_cli_fails_when_configured_engine_is_unavailable(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [sys.executable, str(Path(quickstart.__file__).resolve())],
+        cwd=tmp_path,
+        env={**os.environ, "GATEWORK_ENGINE": "grpc://127.0.0.1:1"},
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode != 0, result.stdout
+    assert "engine error" in result.stdout
 
 
 def test_tool_calling_example_holds_the_refund_until_send() -> None:
