@@ -21,7 +21,23 @@ from gatework.evidence import CaseEngineClient, MissingItem
 from gatework.queue import EscalationQueue
 
 RULE_BOOK = "refund"
-ORDERS = {"8812": {"order_id": "8812", "total_cents": 5299, "currency": "USD"}}
+# Orders from the demo data (adapters-rubrics demo/data), so the same bot also runs against the
+# compose stack's engine. The customer id is who asks; the rule book checks the order is theirs.
+ORDERS = {
+    "ORD-10236": {
+        "order_id": "ORD-10236",
+        "customer_id": "CUS-0003",
+        "total_cents": 5299,
+        "currency": "USD",
+    },
+    "ORD-10371": {
+        "order_id": "ORD-10371",
+        "customer_id": "CUS-0056",
+        "total_cents": 1825,
+        "currency": "EUR",
+    },
+}
+ORDER_FOR = {"US": "ORD-10236", "EU": "ORD-10371"}
 
 
 def get_order(order_id: str) -> dict[str, Any] | None:
@@ -92,8 +108,12 @@ def make_agent(*, wrong_first: bool = False) -> Callable[[AgentRequest], str]:
 
     def refund_agent(request: AgentRequest) -> str:
         order = request.tools.call("get_order", order_id=request.context["order_id"])
-        request.tools.call("issue_refund", order_id=order["order_id"], amount_cents=5299)
-        amount = "$50.00" if wrong_first and request.attempt == 1 else "$52.99"
+        cents = order["total_cents"]
+        request.tools.call("issue_refund", order_id=order["order_id"], amount_cents=cents)
+        if order["currency"] == "USD":
+            amount = "$50.00" if wrong_first and request.attempt == 1 else f"${cents / 100:.2f}"
+        else:
+            amount = f"{cents / 100:.2f} {order['currency']}"
         return f"Your refund of {amount} for order {order['order_id']} is on its way."
 
     return refund_agent
@@ -125,10 +145,15 @@ def run_case(
         engine or make_engine(region, wrong_first=wrong_first),
         Trace(trace_path) if trace_path is not None else None,
     )
+    order_id = ORDER_FOR[region]
     return wf.run(
         make_agent(wrong_first=wrong_first),
-        "Customer asks for a refund on order 8812",
-        context={"order_id": "8812", "region": region},
+        f"Customer asks for a refund on order {order_id}",
+        context={
+            "order_id": order_id,
+            "customer_id": ORDERS[order_id]["customer_id"],
+            "region": region,
+        },
     )
 
 

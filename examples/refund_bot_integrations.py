@@ -29,8 +29,8 @@ def run_plain(region: str, queue: EscalationQueue) -> RunResult:
     wf = refund_bot.make_workflow(refund_bot.make_engine(region), queue=queue)
     return wf.run(
         agent_from_function(answer),
-        "Customer asks for a refund on order 8812",
-        context={"order_id": "8812", "region": region},
+        "Customer asks for a refund on order ORD-10236",
+        context={"order_id": "ORD-10236", "region": region},
     )
 
 
@@ -69,7 +69,10 @@ if __name__ == "__main__":
         plain = run_plain(region, queue)
         print(f"plain     {region}: {plain.outcome.value}")
         graph = build_graph(region, queue).invoke(
-            {"task": "refund order 8812", "context": {"order_id": "8812", "region": region}}
+            {
+                "task": "refund order ORD-10236",
+                "context": {"order_id": "ORD-10236", "region": region},
+            }
         )
         print(f"langgraph {region}: {graph['gate']['outcome']} -> {graph['route']}")
     print(f"{len(queue.items())} item(s) in the person queue")

@@ -22,7 +22,7 @@ def scripted_model(messages: list[dict[str, Any]]) -> dict[str, Any]:
     """Stands in for a chat completion call; returns the next assistant message."""
     tool_turns = [m for m in messages if m["role"] == "tool"]
     if not tool_turns:
-        call = {"name": "get_order", "arguments": json.dumps({"order_id": "8812"})}
+        call = {"name": "get_order", "arguments": json.dumps({"order_id": "ORD-10236"})}
         return {"role": "assistant", "tool_calls": [{"id": "call_1", "function": call}]}
     if len(tool_turns) == 1:
         order = json.loads(tool_turns[0]["content"])
@@ -53,8 +53,8 @@ def main() -> RunResult:
     wf = refund_bot.make_workflow(refund_bot.make_engine("US"))
     result = wf.run(
         agent_from_function(answer),
-        "Customer asks for a refund on order 8812",
-        context={"order_id": "8812"},
+        "Customer asks for a refund on order ORD-10236",
+        context={"order_id": "ORD-10236"},
     )
     print(f"outcome={result.outcome.value} reply={result.reply!r}")
     print(f"actions run={[r.action.tool for r in result.released]}")

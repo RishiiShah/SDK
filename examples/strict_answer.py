@@ -33,7 +33,7 @@ def main() -> RunResult:
     engine.queue_fact_sheet("order-status", SHEET)
     engine.queue_case_result("order-status", CaseResult("case-1", Outcome.SEND, Outcome.SEND))
     result = Workflow("order-status", engine=engine, rule_book="order-status").run(
-        agent, "What did I pay for order 8812?", context={"order_id": "8812"}
+        agent, "What did I pay for order ORD-10236?", context={"order_id": "ORD-10236"}
     )
     print(f"outcome={result.outcome.value} reply={result.reply!r}")
     print(f"claims sent: {result.record['attempts'][0]['claims']}")

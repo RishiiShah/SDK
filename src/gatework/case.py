@@ -182,7 +182,7 @@ class FactSheet:
     as_of_unix_ms: int = 0
     seal: str = ""
     rendered: str = ""
-    api_version: str = "1"
+    api_version: str = "2"
 
     def to_proto(self) -> Any:
         return pb.FactSheet(
@@ -337,7 +337,7 @@ class CaseResult:
     data_map_version: str = ""
     rule_book_version: str = ""
     as_of_unix_ms: int = 0
-    api_version: str = "1"
+    api_version: str = "2"
 
     def to_proto(self) -> Any:
         return pb.CaseResult(

@@ -2,8 +2,7 @@
 
 Failure policy: the client never invents a pass. Unreachable engines raise
 ``EngineUnavailableError`` (callers fail closed), and an unspecified case outcome raises
-``EngineError``. The proto still carries the old rubric calls until phase 4; this client no
-longer uses them.
+``EngineError``.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from gatework.evidence import (
     UnsupportedApiVersionError,
 )
 
-API_VERSION = "1"
+API_VERSION = "2"
 
 _UNAVAILABLE = {grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED}
 

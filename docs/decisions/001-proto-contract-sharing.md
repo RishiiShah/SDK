@@ -1,6 +1,6 @@
 # 001: Share protobuf contracts by path dependency
 
-- Status: accepted
+- Status: accepted; proto is at api_version "2" since 2026-12-07 (017)
 - Date: 2026-12-02
 
 ## Context

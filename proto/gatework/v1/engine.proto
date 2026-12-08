@@ -3,7 +3,8 @@ syntax = "proto3";
 package gatework.v1;
 
 // Contract version. Bump on breaking change; engines reject unknown versions.
-// Current: "1".
+// Current: "2". Version 2 removed the rubric calls (CheckSufficiency, EvaluateOutput,
+// GetEvidence, Exists) and their messages; see ADR 017.
 
 enum Provenance {
   PROVENANCE_UNSPECIFIED = 0;
@@ -11,124 +12,13 @@ enum Provenance {
   PROVENANCE_INFERRED = 2;  // LLM or fuzzy match: can never pass or block
 }
 
-enum VerdictStatus {
-  VERDICT_STATUS_UNSPECIFIED = 0;
-  VERDICT_STATUS_SUFFICIENT = 1;
-  VERDICT_STATUS_INSUFFICIENT = 2;
-}
-
-// 0 = unspecified: old peers and callers get the cached (ordinary) read.
-enum ReadMode {
-  READ_MODE_UNSPECIFIED = 0;
-  READ_MODE_CACHED = 1;
-  READ_MODE_AUTHORITATIVE = 2;
-}
-
-// 0 = unspecified: treated as Legacy.
-enum Verification {
-  VERIFICATION_UNSPECIFIED = 0;
-  VERIFICATION_LEGACY = 1;
-  VERIFICATION_STRICT = 2;
-}
-
-message Normalization {
-  string source = 1;
-  string path = 2;      // e.g. "orders.total" or "policy.limits.max"
-  string description = 3; // e.g. "cast text '12.5' to float"
-}
-
-message Evidence {
-  string source = 1;    // e.g. "postgres.orders"
-  string key = 2;       // e.g. "id=8812"
-  string value_json = 3;
-  Provenance provenance = 4;
-  uint64 freshness_secs = 5;
-  double quality = 6;   // 0.0 - 1.0
-  repeated Normalization normalizations = 7;
-  string key_json = 8;  // lookup key as a JSON object, e.g. {"id":"8812"} (machine-readable `key`)
-  ReadMode read_mode = 9;
-  string reference = 10; // sha256 digest of value_json (keys sorted); identifies the judged value, does not retrieve it
-}
-
 message MissingItem {
   string source = 1;
   string reason = 2;
 }
 
-message Verdict {
-  string api_version = 1;
-  VerdictStatus status = 2;
-  repeated MissingItem missing = 3;
-  string rubric_id = 4;
-  string rubric_version = 5;
-  bool blocking = 6; // true only for certified rubrics decided on extracted evidence
-  repeated Evidence evidence = 7;
-  repeated MissingItem warnings = 8; // failing warn checks, gaps in corroborating sources; never change status
-}
-
-message CheckRequest {
-  string api_version = 1;
-  string tenant = 2;
-  string rubric_ref = 3;     // "refund-rubric@v3" or "refund-rubric" for latest certified
-  string context_json = 4;   // identifiers for the step, e.g. {"order_id":"8812"}
-}
-
-message EvidenceRequest {
-  string api_version = 1;
-  string tenant = 2;
-  string source = 3;
-  string key_json = 4;       // e.g. {"id":"8812"}
-  ReadMode read_mode = 5;
-}
-
-message EvidenceReply {
-  string api_version = 1;
-  bool found = 2;
-  Evidence evidence = 3;
-  ReadMode read_mode = 4; // the read actually served, also when nothing was found
-}
-
-message ExistsReply {
-  string api_version = 1;
-  bool exists = 2;
-  ReadMode read_mode = 3;
-}
-
-// Judge a model's output against the rubric's `outputs` checks and the same evidence the
-// sufficiency check uses. Additive in v1.
-message EvaluateRequest {
-  string api_version = 1;
-  string tenant = 2;
-  string rubric_ref = 3;
-  string context_json = 4;
-  string output_json = 5;   // the step output, a JSON object
-  Verification verification = 6;
-}
-
-enum Decision {
-  DECISION_UNSPECIFIED = 0;
-  DECISION_PASS = 1;
-  DECISION_BLOCK = 2;      // wrong: the caller may retry with `reason`
-  DECISION_ESCALATE = 3;   // a human must decide
-}
-
-message OutputVerdict {
-  string api_version = 1;
-  Decision decision = 2;
-  string reason = 3;          // first failing check's reason; empty on pass
-  string check = 4;           // the CEL expression that failed
-  string rubric_id = 5;
-  string rubric_version = 6;
-  bool blocking = 7;          // false for uncertified rubrics: advisory only
-  repeated MissingItem missing = 8;   // evidence that could not be fetched (decision is escalate)
-  repeated MissingItem warnings = 9;  // the sufficiency warnings; never change the decision
-  Verification verification = 10;
-  repeated Evidence evidence = 11;    // evidence the verdict was decided on
-}
-
 // ---------------------------------------------------------------------------
-// Fact sheet and case check (phase 1 contract, ADR 014). Additive in v1: the
-// calls above stay until phase 4.
+// Fact sheet and case check (ADR 014). Field numbers are unchanged from v1.
 // ---------------------------------------------------------------------------
 
 // Ask for the facts a workflow needs before the agent runs.
@@ -268,10 +158,6 @@ message CaseResult {
 }
 
 service Engine {
-  rpc CheckSufficiency(CheckRequest) returns (Verdict);
-  rpc EvaluateOutput(EvaluateRequest) returns (OutputVerdict);
-  rpc GetEvidence(EvidenceRequest) returns (EvidenceReply);
-  rpc Exists(EvidenceRequest) returns (ExistsReply);
   // Replay = send the recorded FactSheet and request again; no separate call.
   rpc BuildFactSheet(FactSheetRequest) returns (FactSheet);
   rpc CheckCase(CaseCheckRequest) returns (CaseResult);

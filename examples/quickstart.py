@@ -4,7 +4,8 @@
     GATEWORK_ENGINE=grpc://127.0.0.1:7400 python examples/quickstart.py   # running engine
 
 Without ``GATEWORK_ENGINE`` the in-memory engine is scripted with what a real engine would decide.
-With it, the engine must serve the ``refund`` rule book and decides every outcome.
+With it, the engine must serve the ``refund`` rule book and decides every outcome; the orders
+(ORD-10236 US, ORD-10371 EU) are in the demo data the adapters-rubrics compose stack loads.
 """
 
 from __future__ import annotations

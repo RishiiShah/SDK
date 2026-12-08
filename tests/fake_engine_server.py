@@ -20,7 +20,7 @@ from gatework.case import Action, Claim, FactSheet, Lookup
 from gatework.engines.memory import InMemoryEngine
 from gatework.evidence import EngineError, UnknownRubricError
 
-API_VERSION = "1"
+API_VERSION = "2"
 
 
 class FakeEngineServicer(pb_grpc.EngineServicer):
@@ -37,7 +37,7 @@ class FakeEngineServicer(pb_grpc.EngineServicer):
         if request.api_version != API_VERSION:
             context.abort(
                 grpc.StatusCode.FAILED_PRECONDITION,
-                f"unsupported api_version {request.api_version!r}; this engine supports '1'",
+                f"unsupported api_version {request.api_version!r}; this engine supports '2'",
             )
 
     def BuildFactSheet(self, request: Any, context: grpc.ServicerContext) -> Any:  # noqa: N802

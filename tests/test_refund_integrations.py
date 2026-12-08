@@ -32,7 +32,7 @@ def test_langgraph_routes_on_the_outcome(region: str, route: str, tmp_path: Path
     pytest.importorskip("langgraph")
     queue = EscalationQueue(tmp_path / "q.jsonl")
     final = demo.build_graph(region, queue).invoke(
-        {"task": "refund order 8812", "context": {"order_id": "8812", "region": region}}
+        {"task": "refund order ORD-10236", "context": {"order_id": "ORD-10236", "region": region}}
     )
     assert final["route"] == route
     assert len(queue.items()) == (route == "human")

@@ -1,6 +1,6 @@
 # 011: Output checks can live in the rubric (`output_rubric`)
 
-- Status: superseded by 015 (the engine case check replaces output rubrics, 2026-12-06)
+- Status: superseded by 015 (the engine case check replaces output rubrics, 2026-12-06); `EvaluateOutput` removed from the proto by 017 (2026-12-07)
 - Date: 2026-12-02
 
 ## Context

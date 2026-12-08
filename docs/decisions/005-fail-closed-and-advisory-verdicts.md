@@ -1,6 +1,6 @@
 # 005: Fail closed on engine outage; uncertified verdicts are advisory
 
-- Status: accepted; advisory verdicts superseded by 015 (2026-12-06); fail closed still holds
+- Status: accepted; advisory verdicts superseded by 015 (2026-12-06); fail closed still holds; verdict messages removed by 017 (2026-12-07)
 - Date: 2026-12-02
 
 ## Context

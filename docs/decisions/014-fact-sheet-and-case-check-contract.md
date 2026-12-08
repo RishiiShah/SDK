@@ -1,6 +1,6 @@
 # 014: Fact sheet and case check contract
 
-- Status: accepted (phase 1 contract, 2026-12-06)
+- Status: accepted (phase 1 contract, 2026-12-06); the only engine calls since proto v2 (017, 2026-12-07)
 - Date: 2026-12-06
 
 ## Context

@@ -34,26 +34,6 @@ class EngineStub:
         Args:
             channel: A grpc.Channel.
         """
-        self.CheckSufficiency = channel.unary_unary(
-                '/gatework.v1.Engine/CheckSufficiency',
-                request_serializer=gatework_dot_v1_dot_engine__pb2.CheckRequest.SerializeToString,
-                response_deserializer=gatework_dot_v1_dot_engine__pb2.Verdict.FromString,
-                _registered_method=True)
-        self.EvaluateOutput = channel.unary_unary(
-                '/gatework.v1.Engine/EvaluateOutput',
-                request_serializer=gatework_dot_v1_dot_engine__pb2.EvaluateRequest.SerializeToString,
-                response_deserializer=gatework_dot_v1_dot_engine__pb2.OutputVerdict.FromString,
-                _registered_method=True)
-        self.GetEvidence = channel.unary_unary(
-                '/gatework.v1.Engine/GetEvidence',
-                request_serializer=gatework_dot_v1_dot_engine__pb2.EvidenceRequest.SerializeToString,
-                response_deserializer=gatework_dot_v1_dot_engine__pb2.EvidenceReply.FromString,
-                _registered_method=True)
-        self.Exists = channel.unary_unary(
-                '/gatework.v1.Engine/Exists',
-                request_serializer=gatework_dot_v1_dot_engine__pb2.EvidenceRequest.SerializeToString,
-                response_deserializer=gatework_dot_v1_dot_engine__pb2.ExistsReply.FromString,
-                _registered_method=True)
         self.BuildFactSheet = channel.unary_unary(
                 '/gatework.v1.Engine/BuildFactSheet',
                 request_serializer=gatework_dot_v1_dot_engine__pb2.FactSheetRequest.SerializeToString,
@@ -68,30 +48,6 @@ class EngineStub:
 
 class EngineServicer:
     """Missing associated documentation comment in .proto file."""
-
-    def CheckSufficiency(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def EvaluateOutput(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def GetEvidence(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def Exists(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
 
     def BuildFactSheet(self, request, context):
         """Replay = send the recorded FactSheet and request again; no separate call.
@@ -109,26 +65,6 @@ class EngineServicer:
 
 def add_EngineServicer_to_server(servicer, server):
     rpc_method_handlers = {
-            'CheckSufficiency': grpc.unary_unary_rpc_method_handler(
-                    servicer.CheckSufficiency,
-                    request_deserializer=gatework_dot_v1_dot_engine__pb2.CheckRequest.FromString,
-                    response_serializer=gatework_dot_v1_dot_engine__pb2.Verdict.SerializeToString,
-            ),
-            'EvaluateOutput': grpc.unary_unary_rpc_method_handler(
-                    servicer.EvaluateOutput,
-                    request_deserializer=gatework_dot_v1_dot_engine__pb2.EvaluateRequest.FromString,
-                    response_serializer=gatework_dot_v1_dot_engine__pb2.OutputVerdict.SerializeToString,
-            ),
-            'GetEvidence': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetEvidence,
-                    request_deserializer=gatework_dot_v1_dot_engine__pb2.EvidenceRequest.FromString,
-                    response_serializer=gatework_dot_v1_dot_engine__pb2.EvidenceReply.SerializeToString,
-            ),
-            'Exists': grpc.unary_unary_rpc_method_handler(
-                    servicer.Exists,
-                    request_deserializer=gatework_dot_v1_dot_engine__pb2.EvidenceRequest.FromString,
-                    response_serializer=gatework_dot_v1_dot_engine__pb2.ExistsReply.SerializeToString,
-            ),
             'BuildFactSheet': grpc.unary_unary_rpc_method_handler(
                     servicer.BuildFactSheet,
                     request_deserializer=gatework_dot_v1_dot_engine__pb2.FactSheetRequest.FromString,
@@ -149,114 +85,6 @@ def add_EngineServicer_to_server(servicer, server):
  # This class is part of an EXPERIMENTAL API.
 class Engine:
     """Missing associated documentation comment in .proto file."""
-
-    @staticmethod
-    def CheckSufficiency(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/gatework.v1.Engine/CheckSufficiency',
-            gatework_dot_v1_dot_engine__pb2.CheckRequest.SerializeToString,
-            gatework_dot_v1_dot_engine__pb2.Verdict.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def EvaluateOutput(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/gatework.v1.Engine/EvaluateOutput',
-            gatework_dot_v1_dot_engine__pb2.EvaluateRequest.SerializeToString,
-            gatework_dot_v1_dot_engine__pb2.OutputVerdict.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def GetEvidence(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/gatework.v1.Engine/GetEvidence',
-            gatework_dot_v1_dot_engine__pb2.EvidenceRequest.SerializeToString,
-            gatework_dot_v1_dot_engine__pb2.EvidenceReply.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def Exists(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/gatework.v1.Engine/Exists',
-            gatework_dot_v1_dot_engine__pb2.EvidenceRequest.SerializeToString,
-            gatework_dot_v1_dot_engine__pb2.ExistsReply.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
 
     @staticmethod
     def BuildFactSheet(request,

@@ -20,8 +20,8 @@ from gatework.evidence import Engine
 engine = Engine(url="grpc://127.0.0.1:7400", tenant="demo")   # or refund_bot.make_engine("US")
 wf = Workflow("refund-bot", engine=engine, rule_book="refund",
               tools=[lookup(get_order), action(issue_refund)])
-result = wf.run(refund_agent, "Customer asks for a refund on order 8812",
-                context={"order_id": "8812", "region": "US"})
+result = wf.run(refund_agent, "Customer asks for a refund on order ORD-10236",
+                context={"order_id": "ORD-10236", "customer_id": "CUS-0003"})
 ```
 
 One case per `run()`:
@@ -63,9 +63,8 @@ make check   # proto drift, lint, types, tests
 ```
 
 Test tiers, skips and rules: `TESTING.md`.
-Cross-domain workflow acceptance runs with `make generality-check` in the sibling `adapters-rubrics` repository.
 
-The protobuf contract lives in `proto/`.
+The protobuf contract lives in `proto/`; `api_version` "2" since 2026-12-07: `BuildFactSheet` and `CheckCase` only (ADR 017).
 Private repos (`engine`, `adapters-rubrics`) implement it.
 This repo never depends on them.
 

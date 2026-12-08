@@ -1,6 +1,6 @@
 # 015: One case per request, decided by the engine
 
-- Status: accepted (phase 3, 2026-12-06); held result, watch queue and `InProcessEngine` removal changed by 016 (2026-12-07)
+- Status: accepted (phase 3, 2026-12-06); held result, watch queue and `InProcessEngine` removal changed by 016 (2026-12-07); v1 rubric calls removed from the proto by 017 (2026-12-07)
 - Date: 2026-12-06
 
 ## Context

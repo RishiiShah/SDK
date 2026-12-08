@@ -2,6 +2,7 @@
 
 Run `make check` before every commit.
 It runs proto drift, `ruff format --check`, `ruff check`, `mypy` and `pytest`.
+Result on 2026-12-07 (proto v2, rubric calls removed; examples on demo orders): 106 passed, 0 skipped.
 Result on 2026-12-07 (phase 4 lane R, adapters + examples): 107 passed, 0 skipped.
 Result on 2026-12-06 (phase 3, one case per request): 106 passed, 0 skipped.
 
@@ -29,10 +30,12 @@ All tests: `tests/`; framework adapters: `tests/adapters/`.
 `python examples/refund_bot.py` prints `outcome=send` after one retry; with `EU` it prints `outcome=person`.
 `python examples/strict_answer.py` prints `outcome=send` and the claims sent.
 `python examples/quickstart.py` prints US `outcome=send`, EU `outcome=person`.
+Against the adapters-rubrics compose stack (`make e2e ARGS=--keep` there, project `gw-e2e`): `GATEWORK_ENGINE=grpc://127.0.0.1:7500`; 2026-12-07: both cases `send` in watch mode, would be `block` (US `within-window`, EU `no-eu-refunds`).
 `python examples/tool_calls.py` prints `outcome=send`; the reply quotes the held note.
 
 ## Rules
 
 `proto/` is shared with `engine`; change it only with approval, regenerate with `make proto`, never hand-edit `src/gatework/_proto/`.
+Cross-language fixture `tests/fixtures/fact_sheet.bin`: Python and the engine's `engine-proto` decode it and re-encode the same bytes; `UPDATE_FIXTURES=1` rewrites it.
 Write the test before the behaviour.
 End-to-end runs live in the private repos (`make e2e` in the `engine` or `adapters-rubrics` repo).
