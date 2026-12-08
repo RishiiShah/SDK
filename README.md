@@ -27,11 +27,11 @@ result = wf.run(refund_agent, "Customer asks for a refund on order ORD-10236",
 One case per `run()`:
 
 1. The engine builds a fact sheet: numbered facts (`F1`, `F2`, ...), missing items, rules that apply.
-2. Sheet not sufficient: a person takes the case; the agent does not run (watch mode: it runs, the record keeps `would_outcome`).
+2. Sheet not sufficient: a person takes the case; the agent does not run (watch mode does not override Step 2).
 3. The agent gets `request.sheet` (`rendered`, `facts`), `request.reasons`, `request.tools`; `request.messages()` gives both as chat messages.
 4. Lookups run and are recorded. Actions are held; the agent gets `{"status": "held", "action_id", "tool", "args", "note": "runs only after the check passes"}` and carries on.
 5. The engine checks reply, lookups, held actions and strict-mode claims in one call.
-6. `send`: held actions run once, reply returned. `retry`: agent reruns with the engine's reasons. `block`: queued, never retried. `person`: queued.
+6. `send`: held actions run once, reply returned. `retry`: agent reruns with the engine's reasons. `block`: queued, never retried. `person`: queued. Watch mode: post-sheet failures still send, with `would_outcome` set.
 7. Engine down or erroring at any step: held actions never run; a person takes the case.
 
 Strict mode: return `Reply(text, claims=(claim(request.sheet, "F1"),))`; the engine checks each claim against its fact.
@@ -39,6 +39,7 @@ Strict mode: return `Reply(text, claims=(claim(request.sheet, "F1"),))`; the eng
 Record: one JSON line per case in a `Trace` file; `replay_file(path, engine)` re-checks it and reports differences.
 Queue: `EscalationQueue` holds blocked and person cases, plus `watch` items (watch mode sent the case; the engine would have stopped it).
 `queue.resolve(case, "overrule", by="ana")` records a false alarm; `queue.counts()` gives flags, watch flags, false alarms and the false-alarm rate.
+Metrics: `python -m gatework.metrics --trace cases.jsonl [--queue escalations.jsonl]` rolls up unchecked share, time added, would-block money, false-alarm rate, and joins the latest approver per case from the queue.
 
 Tool-calling agents:
 - OpenAI-style loop: answer each tool call with `tools.run_tool_call(name, arguments)` (JSON text back).

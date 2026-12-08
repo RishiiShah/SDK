@@ -1,6 +1,6 @@
 # 014: Fact sheet and case check contract
 
-- Status: accepted (phase 1 contract, 2026-12-06); the only engine calls since proto v2 (017, 2026-12-07)
+- Status: accepted (phase 1 contract, 2026-12-06); shapes remain; proto v2 only since 017 (2026-12-07) — old RPCs removed; `api_version` is "2"
 - Date: 2026-12-06
 
 ## Context
@@ -12,8 +12,7 @@ The existing calls (`CheckSufficiency`, `EvaluateOutput`, `GetEvidence`, `Exists
 ## Decision
 
 - Add two calls to the `Engine` service: `BuildFactSheet(FactSheetRequest) returns (FactSheet)` and `CheckCase(CaseCheckRequest) returns (CaseResult)`.
-- The change is additive. No existing message, field or field number changes, so `api_version` stays "1" and `tests/fixtures/verdict.bin` is unchanged.
-- The old calls stay until phase 4 of the reset plan, when the SDK no longer uses them. Nothing is superseded yet.
+- Implemented as the case-only v2 contract (ADR 017). Old rubric calls removed 2026-12-07; `api_version` other than "2" fails closed.
 - Facts are numbered "F1", "F2", ... in a stable order: required facts in the rule book's order, then linked records, then derived facts. The same inputs give the same numbers.
 - The fact sheet reuses `MissingItem` for what is missing and `Provenance` for each fact.
 - The engine seals each fact sheet with an HMAC over the sheet with the `seal` field empty, written as lowercase hex. `CheckCase` rejects a sheet whose seal does not match, so a caller cannot change the facts the reply is checked against.

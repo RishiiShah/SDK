@@ -1,12 +1,13 @@
 """Workflow: one case per request, checked by the engine before anything goes out.
 
 1. The engine builds a fact sheet for the request.
-2. The agent runs with the sheet. Its lookups run and are recorded; its actions are held.
-3. The engine checks the reply, lookups, held actions and strict-mode claims in one call.
-4. The SDK acts on the engine's outcome: send (run held actions, return the reply), retry (run
+2. Sheet not sufficient: a person takes the case; the agent does not run (watch does not override).
+3. Otherwise the agent runs with the sheet. Lookups run and are recorded; actions are held.
+4. The engine checks the reply, lookups, held actions and strict-mode claims in one call.
+5. The SDK acts on the engine's outcome: send (run held actions, return the reply), retry (run
    the agent again with the engine's reasons), block or person (queue for a person). The engine
    decides; this module never re-decides.
-5. One record per case goes to the trace.
+6. One record per case goes to the trace.
 
 Hard line: if the engine cannot be reached or errors at any step, held actions never run and the
 case goes to a person.
@@ -193,12 +194,17 @@ class Workflow:
             timings["total_ms"] = ms(started)
             # Time the check adds to the agent's own work: building the sheet plus the checks.
             timings["added_ms"] = round(timings["sheet_ms"] + timings["check_ms"], 3)
+            sheet_rec = record.get("sheet") if isinstance(record.get("sheet"), dict) else {}
             record.update(
                 outcome=outcome.value,
                 would_outcome=final_would.value,
                 reason=reason,
                 reply=reply,
                 timings=dict(timings),
+                data_map_id=sheet_rec.get("data_map_id") or "",
+                data_map_version=sheet_rec.get("data_map_version") or "",
+                rule_book_id=sheet_rec.get("rule_book_id") or "",
+                rule_book_version=sheet_rec.get("rule_book_version") or "",
             )
             if self._trace is not None:
                 self._trace.append(record)
@@ -267,8 +273,7 @@ class Workflow:
         record["sheet"] = sheet.to_record()
 
         if not sheet.sufficient:
-            # The agent does not run on an insufficient sheet unless the engine, in watch mode,
-            # lets the case through. Ask the engine instead of deciding here.
+            # Step 2: ask the engine; watch must not let the agent run on an insufficient sheet.
             entry, pre = check("", None, (), 1)
             record["precheck"] = entry
             if pre is None:

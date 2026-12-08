@@ -156,16 +156,15 @@ def test_insufficient_sheet_goes_to_a_person_and_the_agent_never_runs(tmp_path: 
     assert queue is not None and queue.items()[0].outcome == "person"
 
 
-def test_watch_mode_lets_an_insufficient_case_run_and_records_would_person() -> None:
+def test_watch_mode_still_stops_an_insufficient_case_before_the_agent() -> None:
     shop, agent = Shop(), Agent()
-    engine = scripted(
-        SHORT, result(Outcome.SEND, Outcome.PERSON), result(Outcome.SEND, Outcome.SEND)
-    )
+    # Engine matches Step 2: watch does not turn an insufficient sheet into SEND.
+    engine = scripted(SHORT, result(Outcome.PERSON, Outcome.PERSON, reason="key facts missing"))
     wf, _ = make(engine, shop)
     out = wf.run(agent, "refund")
 
-    assert out.outcome is Outcome.SEND and out.would_outcome is Outcome.PERSON
-    assert len(agent.requests) == 1 and shop.refunds == [("8812", 5299)]
+    assert out.outcome is Outcome.PERSON and out.would_outcome is Outcome.PERSON
+    assert agent.requests == [] and shop.refunds == []
     assert out.record["would_outcome"] == "person"
 
 
@@ -190,18 +189,14 @@ def test_watch_mode_flags_go_to_the_queue_and_can_be_overruled(tmp_path: Any) ->
     )
 
 
-def test_watch_mode_flag_from_the_precheck_keeps_its_reason(tmp_path: Any) -> None:
-    engine = scripted(
-        SHORT,
-        result(Outcome.SEND, Outcome.PERSON, reason="key facts missing"),
-        result(Outcome.SEND, Outcome.SEND),
-    )
+def test_insufficient_precheck_queues_person_not_watch(tmp_path: Any) -> None:
+    engine = scripted(SHORT, result(Outcome.PERSON, Outcome.PERSON, reason="key facts missing"))
     wf, queue = make(engine, Shop(), tmp_path)
     wf.run(Agent(), "refund")
     assert queue is not None
     [item] = queue.items()
     assert (item.outcome, item.would_outcome, item.reason) == (
-        "watch",
+        "person",
         "person",
         "key facts missing",
     )

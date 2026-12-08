@@ -1,0 +1,83 @@
+"""Step 5 metrics rollup from trace + queue fixtures."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from gatework.metrics import roll_up
+from gatework.queue import EscalationItem, EscalationQueue
+
+
+def _write_trace(path: Path) -> None:
+    rows = [
+        {
+            "case": "c1",
+            "outcome": "send",
+            "would_outcome": "block",
+            "timings": {"added_ms": 10.0},
+            "attempts": [
+                {
+                    "actions": [
+                        {
+                            "tool": "issue_refund",
+                            "args": {"order_id": "O1", "amount_cents": 500},
+                        }
+                    ],
+                    "result": {"unchecked_share": 0.25},
+                }
+            ],
+        },
+        {
+            "case": "c2",
+            "outcome": "send",
+            "would_outcome": "send",
+            "timings": {"added_ms": 20.0},
+            "attempts": [{"actions": [], "result": {"unchecked_share": 0.75}}],
+        },
+        {
+            "case": "c3",
+            "outcome": "person",
+            "would_outcome": "person",
+            "timings": {"added_ms": 30.0},
+            "attempts": [{"actions": [], "result": {"unchecked_share": 0.5}}],
+        },
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def test_roll_up_joins_approver_and_queue_false_alarms(tmp_path: Path) -> None:
+    trace = tmp_path / "cases.jsonl"
+    queue_path = tmp_path / "escalations.jsonl"
+    _write_trace(trace)
+    queue = EscalationQueue(queue_path)
+    queue.append(
+        EscalationItem(
+            case="c1",
+            workflow="refund",
+            outcome="watch",
+            reason="cap",
+            would_outcome="block",
+        )
+    )
+    queue.resolve("c1", "overrule", by="ana", note="ok refund")
+
+    report = roll_up(trace, queue_path, review_sample=0.5, seed=1)
+    assert report["cases"] == 3
+    assert report["unchecked_share_mean"] == 0.5
+    assert report["added_ms_p50"] == 20.0
+    assert report["would_block_actions"] == 1
+    assert report["would_block_minor"] == {"UNKNOWN": 500}
+    assert report["false_alarm_rate"] == 1.0
+    assert report["approvers"]["c1"]["by"] == "ana"
+    assert report["approvers"]["c1"]["false_alarm"] is True
+    assert report["review_sample"]["eligible_sends"] == 2
+    assert len(report["review_sample"]["selected"]) == 1
+
+
+def test_roll_up_without_queue(tmp_path: Path) -> None:
+    trace = tmp_path / "cases.jsonl"
+    _write_trace(trace)
+    report = roll_up(trace)
+    assert report["false_alarm_rate"] is None
+    assert report["approvers"] == {}

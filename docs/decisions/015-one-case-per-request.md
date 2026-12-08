@@ -1,6 +1,6 @@
 # 015: One case per request, decided by the engine
 
-- Status: accepted (phase 3, 2026-12-06); held result, watch queue and `InProcessEngine` removal changed by 016 (2026-12-07); v1 rubric calls removed from the proto by 017 (2026-12-07)
+- Status: accepted (phase 3, 2026-12-06); held result, watch queue and `InProcessEngine` removal changed by 016 (2026-12-07); v1 rubric calls removed from the proto by 017 (2026-12-07); insufficient+watch superseded 2026-12-08 (Step 2 hard line)
 - Date: 2026-12-06
 
 ## Context
@@ -14,7 +14,7 @@ ADR 014 added `BuildFactSheet` and `CheckCase` to the contract.
 - `Workflow(name, engine=, rule_book=, tools=)` runs one case per `run()` call.
 - Flow: `build_fact_sheet`, agent, `check_case`, act on the outcome.
 - The SDK never re-decides. SEND runs held actions and returns the reply. RETRY reruns the agent with the engine's reasons, attempt + 1. BLOCK and PERSON go to the queue; BLOCK is never retried.
-- Insufficient sheet: the SDK asks `check_case` with an empty reply before the agent runs. PERSON stops the case there. Watch mode answers SEND, so the agent runs and the record keeps `would_outcome` = person.
+- Insufficient sheet: the SDK asks `check_case` with an empty reply before the agent runs. PERSON stops the case there. Watch mode does **not** override this (engine `decide`: watch applies only when the sheet is sufficient). The agent never runs; the queue gets `person`, not `watch`.
 - Engine unreachable or any engine error, at any step: held actions never run; the case goes to a person.
 - Agent error or a reply that is not text or `Reply`: a person.
 - More than 10 attempts: a person. Safety stop only; the engine enforces `max_retries`.
@@ -30,7 +30,7 @@ ADR 014 added `BuildFactSheet` and `CheckCase` to the contract.
 ## Alternatives considered
 
 - An SDK watch flag: duplicates the engine's per-workflow setting and can disagree with it.
-- Insufficient sheet always goes to a person: breaks watch mode, which must log only.
+- Insufficient sheet always goes to a person: chosen 2026-12-08; watch mode still logs-only for post-sheet reply/action/rule failures.
 - Pass the tool's result back for held actions: impossible; the action has not run.
 - Store the sheet as dataclass JSON: needs hand-written rebuild code that could drift from the proto.
 
