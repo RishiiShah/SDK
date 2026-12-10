@@ -1,5 +1,7 @@
 # Testing
 
+2026-12-10, miss labels: `EscalationQueue.review` and `miss_rate` in `gatework.metrics`; `make check` 111 passed.
+
 Run `make check` before every commit.
 It runs proto drift, `ruff format --check`, `ruff check`, `mypy` and `pytest`.
 Result on 2026-12-07 (proto v2, rubric calls removed; examples on demo orders): 106 passed, 0 skipped.

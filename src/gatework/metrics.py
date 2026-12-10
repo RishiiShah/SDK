@@ -121,12 +121,16 @@ def roll_up(
         "would_block_actions": would_block_actions,
         "would_block_minor": dict(would_block_minor),
         "false_alarm_rate": None,
+        "miss_rate": None,
+        "reviews": None,
         "queue": None,
         "approvers": {},
         "review_sample": None,
         "note": (
             "Approver is joined from the queue, not stored on the case line (ADR 015). "
-            "Miss rate needs human review labels; optional --review-sample lists send cases."
+            "Miss rate = sampled sent cases a person marked miss / sampled sent cases reviewed; "
+            "complaint misses are counted apart, since complaints are not a random sample. "
+            "--review-sample lists sent cases to review."
         ),
     }
 
@@ -153,6 +157,21 @@ def roll_up(
             }
             for case, res in latest.items()
         }
+
+    if queue_path is not None:
+        sent = {str(r.get("case")) for r in records if r.get("outcome") == "send"}
+        latest_review = {r.case: r for r in EscalationQueue(queue_path).reviews() if r.case in sent}
+        sampled = [r for r in latest_review.values() if r.found == "sample"]
+        sample_misses = sum(r.miss for r in sampled)
+        report["reviews"] = {
+            "sample_reviewed": len(sampled),
+            "sample_misses": sample_misses,
+            "complaint_misses": sum(
+                r.miss for r in latest_review.values() if r.found == "complaint"
+            ),
+            "missed_cases": sorted(c for c, r in latest_review.items() if r.miss),
+        }
+        report["miss_rate"] = sample_misses / len(sampled) if sampled else None
 
     if review_sample is not None:
         if not 0 < review_sample <= 1:
@@ -196,7 +215,14 @@ def _markdown(report: dict[str, Any]) -> str:
             f"minor units: {report['would_block_minor']}"
         ),
         f"False-alarm rate (queue): {report['false_alarm_rate']}",
+        f"Miss rate (reviewed sample): {report['miss_rate']}",
     ]
+    reviews = report.get("reviews")
+    if reviews:
+        lines.append(
+            f"Reviews: sample {reviews['sample_reviewed']} reviewed, "
+            f"{reviews['sample_misses']} missed; complaint misses {reviews['complaint_misses']}."
+        )
     if q:
         lines.append(
             f"Queue flags={q['flags']} watch={q['watch']} resolved={q['resolved']} "

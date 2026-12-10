@@ -39,7 +39,9 @@ Strict mode: return `Reply(text, claims=(claim(request.sheet, "F1"),))`; the eng
 Record: one JSON line per case in a `Trace` file; `replay_file(path, engine)` re-checks it and reports differences.
 Queue: `EscalationQueue` holds blocked and person cases, plus `watch` items (watch mode sent the case; the engine would have stopped it).
 `queue.resolve(case, "overrule", by="ana")` records a false alarm; `queue.counts()` gives flags, watch flags, false alarms and the false-alarm rate.
-Metrics: `python -m gatework.metrics --trace cases.jsonl [--queue escalations.jsonl]` rolls up unchecked share, time added, would-block money, false-alarm rate, and joins the latest approver per case from the queue.
+`queue.review(case, "miss", by="ana", found="sample")` records a person's verdict on a sent case (`found="complaint"` for one traced back from a complaint).
+Metrics: `python -m gatework.metrics --trace cases.jsonl [--queue escalations.jsonl] [--review-sample 0.05]` rolls up unchecked share, time added, would-block money, false-alarm rate, miss rate, and joins the latest approver per case from the queue.
+Miss rate = sampled sent cases marked miss / sampled sent cases reviewed; complaint misses are counted apart.
 
 Tool-calling agents:
 - OpenAI-style loop: answer each tool call with `tools.run_tool_call(name, arguments)` (JSON text back).

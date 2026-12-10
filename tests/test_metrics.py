@@ -81,3 +81,40 @@ def test_roll_up_without_queue(tmp_path: Path) -> None:
     report = roll_up(trace)
     assert report["false_alarm_rate"] is None
     assert report["approvers"] == {}
+
+
+def test_miss_rate_counts_sampled_reviews_of_sent_cases_only(tmp_path: Path) -> None:
+    trace = tmp_path / "cases.jsonl"
+    queue_path = tmp_path / "escalations.jsonl"
+    _write_trace(trace)
+    queue = EscalationQueue(queue_path)
+
+    assert roll_up(trace, queue_path)["miss_rate"] is None, "no reviews yet"
+
+    queue.review("c1", "correct", by="ana")
+    queue.review("c2", "correct", by="ana")
+    queue.review("c2", "miss", by="ben", note="wrong refund amount")  # latest line wins
+    queue.review("c3", "miss", by="ana")  # went to a person, so not a sent case
+    queue.review("c1", "miss", by="cy", found="complaint")  # replaces c1's sample review
+
+    report = roll_up(trace, queue_path)
+    assert report["reviews"] == {
+        "sample_reviewed": 1,
+        "sample_misses": 1,
+        "complaint_misses": 1,
+        "missed_cases": ["c1", "c2"],
+    }
+    assert report["miss_rate"] == 1.0
+
+
+def test_reviews_need_a_person_and_a_known_verdict(tmp_path: Path) -> None:
+    import pytest
+
+    queue = EscalationQueue(tmp_path / "q.jsonl")
+    with pytest.raises(ValueError):
+        queue.review("c1", "wrong", by="ana")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        queue.review("c1", "miss", by=" ")
+    with pytest.raises(ValueError):
+        queue.review("c1", "miss", by="ana", found="rumour")  # type: ignore[arg-type]
+    assert queue.reviews() == []

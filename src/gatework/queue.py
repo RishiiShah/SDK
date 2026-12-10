@@ -1,8 +1,9 @@
-"""Local person queue (PRD R5) and the person's verdict on each flag.
+"""Local person queue (PRD R5), the person's verdict on each flag, and reviews of passed cases.
 
 A JSONL file, append-only. Each line has a ``kind``: ``escalation`` for a flagged case,
-``resolution`` for what a person decided about it. Nothing is edited or removed; the latest
-line for a case is the current one.
+``resolution`` for what a person decided about it, ``review`` for a person's verdict on a case
+that was sent (from the weekly random sample, or traced back from a complaint). Nothing is
+edited or removed; the latest line for a case is the current one.
 
 A flagged case is one the engine blocked or sent to a person, or, in watch mode, one that was
 sent but that the engine would have stopped (outcome ``watch``). Queuing watch flags lets
@@ -21,10 +22,22 @@ from typing import Any, Literal
 
 from gatework.trace import dumps
 
-__all__ = ["Decision", "EscalationItem", "EscalationQueue", "FlagCounts", "Resolution"]
+__all__ = [
+    "Decision",
+    "EscalationItem",
+    "EscalationQueue",
+    "FlagCounts",
+    "Resolution",
+    "Review",
+    "Verdict",
+]
 
 #: ``approve``: the person agrees with the flag. ``overrule``: the flag was wrong (a false alarm).
 Decision = Literal["approve", "overrule"]
+#: A person's verdict on a sent case: ``correct``, or ``miss`` (wrong work was let through).
+Verdict = Literal["correct", "miss"]
+#: How the case came to be reviewed: the random ``sample`` of sent cases, or a ``complaint``.
+Found = Literal["sample", "complaint"]
 
 
 @dataclass
@@ -53,6 +66,21 @@ class Resolution:
     def false_alarm(self) -> bool:
         """An overruled flag stopped correct work: the false-alarm signal."""
         return self.decision == "overrule"
+
+
+@dataclass
+class Review:
+    case: str
+    verdict: Verdict
+    by: str
+    found: Found = "sample"
+    note: str = ""
+    at: str = ""
+
+    @property
+    def miss(self) -> bool:
+        """Wrong work that was sent: the miss signal."""
+        return self.verdict == "miss"
 
 
 @dataclass(frozen=True)
@@ -96,6 +124,31 @@ class EscalationQueue:
         resolution = Resolution(case, decision, by, note, self._now())
         self._write({"kind": "resolution", **_fields(resolution)})
         return resolution
+
+    def review(
+        self,
+        case: str,
+        verdict: Verdict,
+        *,
+        by: str,
+        found: Found = "sample",
+        note: str = "",
+    ) -> Review:
+        """Record a person's verdict on a case that was sent."""
+        if verdict not in ("correct", "miss"):
+            raise ValueError(f"verdict must be 'correct' or 'miss', got {verdict!r}")
+        if found not in ("sample", "complaint"):
+            raise ValueError(f"found must be 'sample' or 'complaint', got {found!r}")
+        if not by.strip():
+            raise ValueError("a review needs the person who made it (by=)")
+        if not case.strip():
+            raise ValueError("a review needs the case it is about")
+        review = Review(case, verdict, by, found, note, self._now())
+        self._write({"kind": "review", **_fields(review)})
+        return review
+
+    def reviews(self) -> list[Review]:
+        return [Review(**fields) for kind, fields in self._lines() if kind == "review"]
 
     def items(self) -> list[EscalationItem]:
         return [EscalationItem(**fields) for kind, fields in self._lines() if kind == "escalation"]
