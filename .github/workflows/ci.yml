@@ -1,0 +1,48 @@
+# CI for the public SDK. It has no sibling-repo dependencies, so it checks out only itself.
+# On main, the package job builds the wheel and sdist and keeps them as a workflow artifact
+# (nothing is published to PyPI).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main, alpha-reset]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check (python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: make setup
+      - run: make check
+
+  package:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -q build
+      - run: python -m build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gatework-dist-${{ github.sha }}
+          path: dist/
